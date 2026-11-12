@@ -281,14 +281,14 @@ impl McpCommand {
 /// that ran out of time says nothing about the program, so the build goes ahead. Stopping the
 /// build ends the check, as `ErrorCode::Cancelled`.
 pub fn cli_can_start(cli: Option<&Path>, stop: &CancelToken) -> Result<(), ToolError> {
-    const REINSTALL: &str = "Install the latest Build WP again: it keeps this helper next to the app. If you built the app yourself, run `cargo build -p build-wp-cli` too.";
+    const REINSTALL: &str =
+        "Install the latest Build WP again: it keeps this helper next to the app. If you built the app yourself, run `cargo build -p build-wp-cli` too.";
     let Some(cli) = cli else {
         return Err(ToolError::new(ErrorCode::EngineMissing, "Build WP's helper program (build-wp-cli) is missing, so the builder can't start.")
             .with_remediation(REINSTALL));
     };
     let failed = |why: String| {
-        ToolError::new(ErrorCode::EngineMissing, format!("Build WP's helper program at {} wouldn't start: {why}", cli.display()))
-            .with_remediation(REINSTALL)
+        ToolError::new(ErrorCode::EngineMissing, format!("Build WP's helper program at {} wouldn't start: {why}", cli.display())).with_remediation(REINSTALL)
     };
     let stop = stop.clone();
     match Process::new(cli.as_os_str()).arg("--version").timeout(Duration::from_secs(30)).stdout_cap(64 * 1024).cancel_when(move || stop.is_cancelled()).run() {
@@ -433,7 +433,8 @@ pub(crate) fn sign_in_hint_in(message: &str, flatpak: bool, folder: Option<&Path
 }
 
 /// Signing in for the Claude Code that a Flatpak build starts: the same folder it will use.
-const FLATPAK_SIGN_IN: &str = "flatpak run --command=sh ai.storyteller.build-wp -c 'CLAUDE_CONFIG_DIR=\"$XDG_DATA_HOME/build-wp/claude\" \"$HOME/.local/bin/claude\" auth login'";
+const FLATPAK_SIGN_IN: &str =
+    "flatpak run --command=sh ai.storyteller.build-wp -c 'CLAUDE_CONFIG_DIR=\"$XDG_DATA_HOME/build-wp/claude\" \"$HOME/.local/bin/claude\" auth login'";
 
 /// [`FLATPAK_SIGN_IN`] for a chosen folder, already quoted for the sandbox's shell.
 fn flatpak_sign_in(quoted: &str) -> String {
@@ -1543,7 +1544,8 @@ mod tests {
     fn optional_or_pending_mcp_servers_do_not_block_the_builder() {
         for status in ["connected", "pending"] {
             let mut p = StreamParser::new(adapter_for("claude-code"));
-            let init = json!({"type":"system","subtype":"init","mcp_servers":[{"name":"build-wp","status":status},{"name":"optional-service","status":"failed"}]});
+            let init =
+                json!({"type":"system","subtype":"init","mcp_servers":[{"name":"build-wp","status":status},{"name":"optional-service","status":"failed"}]});
             assert!(p.line(&init.to_string()).is_empty());
             assert!(p.failure.is_none());
         }
@@ -3217,7 +3219,7 @@ echo '{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}'
             }
         }
         for builder in [false, true] {
-            let ours: Vec<&str> = agent_env(builder, None).iter().map(|(name, _)| *name).filter(|name| name.starts_with("CRAFT_")).collect();
+            let ours: Vec<&str> = agent_env(builder, None).iter().map(|(name, _)| *name).filter(|name| name.starts_with("BUILD_WP_")).collect();
             assert_eq!(ours, [build_wp_engine::AGENT_ENV]);
         }
     }

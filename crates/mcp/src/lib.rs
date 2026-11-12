@@ -571,8 +571,7 @@ impl Server {
             return Some(true);
         }
         let title = self.engine.registry().get(name).map(|s| s.title).unwrap_or(name);
-        let id =
-            inbox.post(build_wp_engine::inbox::RequestKind::Approval, &format!("Allow: {title}"), why, Vec::new(), false, Some(kind.clone())).ok()?;
+        let id = inbox.post(build_wp_engine::inbox::RequestKind::Approval, &format!("Allow: {title}"), why, Vec::new(), false, Some(kind.clone())).ok()?;
         let answer = inbox.wait(&id, Duration::from_secs(30 * 60), &|| token.is_cancelled());
         let allowed = answer.as_ref().and_then(|a| a.allow).unwrap_or(false);
         if allowed

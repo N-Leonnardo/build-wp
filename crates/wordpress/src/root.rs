@@ -202,7 +202,7 @@ pub fn find_near(start: &Path, depth: usize) -> Vec<PathBuf> {
         }
         for d in dirs_in(dir) {
             let name = d.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            if name.starts_with('.') || matches!(name.as_str(), "node_modules" | "vendor" | "target" | "Library" | "Applications") {
+            if name.starts_with('.') || name.ends_with(".app") || matches!(name.as_str(), "node_modules" | "vendor" | "target" | "Library" | "Applications") {
                 continue;
             }
             visit(&d, depth - 1, found, seen);

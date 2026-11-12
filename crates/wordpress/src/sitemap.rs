@@ -33,8 +33,9 @@ fn unescape(s: &str) -> String {
     s.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&#038;", "&")
 }
 
-/// Read every sitemap the site offers, up to `max_urls` page addresses.
-pub fn discover(client: &Client, max_urls: usize, cancel: &dyn Fn() -> bool) -> Found {
+/// Read the site's sitemaps, up to `max_urls` page addresses. Only the address lists `keep`
+/// accepts (by their file's address) are read; indexes are always followed.
+pub fn discover(client: &Client, max_urls: usize, keep: &dyn Fn(&str) -> bool, cancel: &dyn Fn() -> bool) -> Found {
     let site: &SiteUrl = &client.site;
     let mut queue: Vec<String> = vec![site.at("/wp-sitemap.xml"), site.at("/sitemap_index.xml"), site.at("/sitemap.xml")];
     if let Ok(robots) = client.get(&site.at("/robots.txt"))
@@ -73,14 +74,20 @@ pub fn discover(client: &Client, max_urls: usize, cancel: &dyn Fn() -> bool) -> 
         if f.final_url != url && !seen_maps.insert(f.final_url.clone()) {
             continue;
         }
-        found.sitemaps.push(url);
+        found.sitemaps.push(url.clone());
         let index = is_index(&f.body);
+        if !index && !keep(&url) {
+            continue;
+        }
         for loc in locs(&f.body) {
             if !site.owns(&loc) {
                 continue;
             }
             if index {
-                queue.push(loc);
+                // Follow the lists wanted, and nested indexes.
+                if keep(&loc) || loc.contains("index") {
+                    queue.push(loc);
+                }
             } else if seen_urls.insert(loc.clone()) {
                 if found.urls.len() >= max_urls {
                     found.limited = true;

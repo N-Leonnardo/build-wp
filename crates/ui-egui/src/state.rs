@@ -55,6 +55,9 @@ pub struct MakeDraft {
     /// The front door is on "Work on my project": the person's own folder, edited in place.
     #[serde(default)]
     pub mine: bool,
+    /// The front door is on "Make my own version" rather than the WordPress form (the first door).
+    #[serde(default)]
+    pub general: bool,
     /// The folder the person picked for the project (else a new one in the projects folder).
     #[serde(default)]
     pub folder: Option<PathBuf>,
@@ -93,6 +96,7 @@ impl Default for MakeDraft {
             skip_ghidra: false,
             look: false,
             mine: false,
+            general: false,
             folder: None,
             folder_files: None,
             folder_stack: None,

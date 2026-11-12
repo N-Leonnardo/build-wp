@@ -76,15 +76,21 @@ pub fn own_stack<'a>(kinds: &build_wp_ai::rebuild::KindRegistry, d: &'a MakeDraf
     d.folder_stack.as_deref().filter(|_| own)
 }
 
-/// The front door: make your own version of something, work on a project you already have, or
-/// just look inside something.
+/// The front door: rebuild a WordPress site (the first door), make your own version of
+/// something, work on a project you already have, or just look inside something.
 pub fn hero(app: &mut CraftApp, ui: &mut Ui, w: f32) {
-    let t = Tokens::get(ui.ctx());
     let d = &mut app.state.make;
-    let door = if d.look { 2 } else { usize::from(d.mine) };
-    if let Some(i) = widgets::segmented_sized(ui, &["Make my own version", "Work on my project", "Just look inside"], door, 38.0, 12.5) {
-        let left = d.mine && i != 1;
-        (d.mine, d.look) = (i == 1, i == 2);
+    let door = if d.look {
+        3
+    } else if d.mine {
+        2
+    } else {
+        usize::from(d.general)
+    };
+    let doors = ["Rebuild WordPress", "Make my own version", "Work on my project", "Just look inside"];
+    if let Some(i) = widgets::segmented_sized(ui, &doors, door, 38.0, 12.5) {
+        let left = d.mine && i != 2;
+        (d.general, d.mine, d.look) = (i == 1, i == 2, i == 3);
         if d.mine {
             // The person's own project: there's nothing to recreate.
             (d.target, d.editing_url, d.found, d.builder, d.game) = (TargetRef::None, false, None, None, false);
@@ -104,6 +110,11 @@ pub fn hero(app: &mut CraftApp, ui: &mut Ui, w: f32) {
         mine(app, ui, w);
         return;
     }
+    if !app.state.make.general {
+        crate::wordpress::form(app, ui, w);
+        return;
+    }
+    let t = Tokens::get(ui.ctx());
     ui.label(theme::heading(tr("What do you want to make?"), theme::TITLE));
     ui.add_space(6.0);
     ui.label(RichText::new(tr("Choose what to recreate, say what you want, then press Start.")).size(theme::LEAD).color(t.text_dim));
@@ -299,7 +310,7 @@ fn look(app: &mut CraftApp, ui: &mut Ui, w: f32) {
 }
 
 /// "1  What do you want to recreate?" — a numbered circle and a plain question.
-fn step_title(ui: &mut Ui, n: u32, text: &str) {
+pub(crate) fn step_title(ui: &mut Ui, n: u32, text: &str) {
     let t = Tokens::get(ui.ctx());
     ui.horizontal(|ui| {
         let (r, _) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::hover());

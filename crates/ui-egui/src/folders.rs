@@ -133,10 +133,7 @@ fn choose(app: &mut CraftApp, choice: ExistingFiles) {
         clear(app);
         let names = clash.join(", ");
         app.toast(
-            trf(
-                "That folder already has {names}, where Build WP keeps its own files. Pick another folder, or move those out first.",
-                &[("names", &names)],
-            ),
+            trf("That folder already has {names}, where Build WP keeps its own files. Pick another folder, or move those out first.", &[("names", &names)]),
             true,
         );
     }

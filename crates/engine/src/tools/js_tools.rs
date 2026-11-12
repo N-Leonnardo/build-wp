@@ -442,11 +442,7 @@ fn js_app_map(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput, ToolError>
     let truncated = lims.iter().any(|l| l.code == "truncated");
     let mut coverage = if complete_modules {
         Coverage {
-            status: if read >= listed && !unlisted {
-                build_wp_evidence::CoverageStatus::Complete
-            } else {
-                build_wp_evidence::CoverageStatus::Partial
-            },
+            status: if read >= listed && !unlisted { build_wp_evidence::CoverageStatus::Complete } else { build_wp_evidence::CoverageStatus::Partial },
             examined: Some(read),
             total: Some(listed),
             next_offset: None,

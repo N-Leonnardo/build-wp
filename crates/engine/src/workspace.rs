@@ -474,6 +474,21 @@ pub struct Manifest {
     /// saves, which costs at most one more reminder, so the format version stays.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub decompiled: bool,
+    /// A WordPress rebuild: the site's folder and the example posts each post template is built
+    /// from (the target is the running site's address).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wordpress: Option<WordPressSource>,
+}
+
+/// Where a WordPress rebuild comes from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default, JsonSchema)]
+pub struct WordPressSource {
+    /// The WordPress folder (the one with wp-config.php and wp-content/).
+    pub root: String,
+    /// Addresses of example posts: one per post type is enough. Each becomes the template every
+    /// other post of its type is shown with; the pages are rebuilt one by one.
+    #[serde(default)]
+    pub examples: Vec<String>,
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -516,6 +531,7 @@ impl Manifest {
             awaiting_check: false,
             not_working_checks: 0,
             decompiled: false,
+            wordpress: None,
         }
     }
 

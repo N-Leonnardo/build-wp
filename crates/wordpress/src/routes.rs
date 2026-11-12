@@ -1,8 +1,9 @@
-//! Every route the running site answers, each labelled with the template WordPress rendered it
-//! with. The label comes from the `<body>` classes WordPress prints (`single-product`,
-//! `page-template-landing`, `tax-product_cat`…), so it holds whatever theme or page builder made
-//! the page. Routes come from the sitemaps, the REST API (every viewable post, term and author)
-//! and probes (front page, search, a missing page, a second archive page).
+//! The routes that are rebuilt and checked: every page of the site (the front page, the posts page
+//! and each published page, which become React pages), and the example posts the person gives
+//! (one per post type is enough: each becomes the template every other post of its type is
+//! rendered with, from the database). Each is labelled with the template WordPress rendered it
+//! with, from the `<body>` classes it prints (`page-template-landing`, `single-post`…), and its
+//! HTML is kept for the builder: the rebuild follows how the pages render, not the theme's PHP.
 
 use crate::site::{Client, SiteUrl};
 use build_wp_evidence::ToolError;
@@ -12,8 +13,19 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Where the routes live in the output folder.
 pub const FILE_NAME: &str = "routes.json";
-/// Routes compared screenshot by screenshot for each template that isn't a page.
-pub const SAMPLES_PER_TEMPLATE: usize = 3;
+/// Most pages listed (a site with more is cut, and says so).
+pub const MAX_PAGES: usize = 500;
+
+/// What a route is rebuilt as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    /// A page: rebuilt as its own React page.
+    #[default]
+    Page,
+    /// An example post: rebuilt as the template its whole post type is shown with.
+    Example,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Route {
@@ -21,27 +33,37 @@ pub struct Route {
     pub url: String,
     /// Relative to the install, with its query (`/about/`, `/?s=x`).
     pub path: String,
-    /// The template label (`front-page`, `page`, `page-template-landing`, `single-post`,
-    /// `archive-product`, `taxonomy-product_cat`, `category`, `search`, `404`…).
+    /// The template label (`front-page`, `home`, `page`, `page-template-landing`, `single-post`…).
     pub template: String,
+    #[serde(default)]
+    pub role: Role,
     #[serde(default)]
     pub status: u16,
     #[serde(default)]
     pub title: String,
-    /// The post or term id WordPress printed in the body classes.
+    /// The page's own name (the REST API's title), when known.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// The post or page id WordPress printed in the body classes.
     #[serde(default)]
     pub object_id: Option<u64>,
-    /// A page builder that laid the page out (`elementor`, `divi`, `wpbakery`, `beaver`, `oxygen`, `bricks`).
+    /// A page builder that laid the page out (`elementor`, `divi`, `wpbakery`, `beaver`, `oxygen`, `bricks`, `gutenberg`).
     #[serde(default)]
     pub builder: Option<String>,
-    /// Where the route came from: `sitemap`, `rest`, `probe`.
+    /// Where the route came from: `rest`, `sitemap`, `probe`, `example`.
     #[serde(default)]
     pub sources: Vec<String>,
-    /// Compared screenshot by screenshot (every page, plus samples of each other template).
+    /// Compared screenshot by screenshot with the original.
     #[serde(default)]
     pub visual: bool,
     #[serde(default)]
     pub body_classes: Vec<String>,
+    /// The page's HTML as the server sent it, saved under `.build-wp/pages/` (relative to the output folder).
+    #[serde(default)]
+    pub snapshot: Option<String>,
+    /// The HTML itself, while it's being listed (not saved in routes.json).
+    #[serde(skip)]
+    pub html: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -55,6 +77,9 @@ pub struct Routes {
     /// Routes that couldn't be fetched, with why.
     #[serde(default)]
     pub failed: Vec<(String, String)>,
+    /// What the person should know: no example post, an example that isn't a post…
+    #[serde(default)]
+    pub warnings: Vec<String>,
 }
 
 /// The `class` attribute of `<body>`, split.
@@ -68,8 +93,61 @@ pub fn title(html: &str) -> String {
     pattern!(r"(?is)<title[^>]*>(.*?)</title>")
         .and_then(|re| re.captures(html))
         .and_then(|c| c.get(1))
-        .map(|m| m.as_str().replace("&#8211;", "–").replace("&#8217;", "’").replace("&amp;", "&").replace("&#038;", "&").trim().to_string())
+        .map(|m| decode_entities(m.as_str().trim()))
         .unwrap_or_default()
+}
+
+/// HTML entities WordPress puts in titles (`&#8211;`, `&amp;`, `&#x27;`…) as characters.
+pub fn decode_entities(s: &str) -> String {
+    let Some(re) = pattern!(r"&(#[xX][0-9a-fA-F]{1,6}|#[0-9]{1,7}|[a-zA-Z]{2,8});") else { return s.to_string() };
+    re.replace_all(s, |c: &regex::Captures| {
+        let e = c.get(1).map_or("", |m| m.as_str());
+        let code = if let Some(hex) = e.strip_prefix("#x").or_else(|| e.strip_prefix("#X")) {
+            u32::from_str_radix(hex, 16).ok()
+        } else if let Some(dec) = e.strip_prefix('#') {
+            dec.parse().ok()
+        } else {
+            None
+        };
+        let named = match e {
+            "amp" => Some('&'),
+            "lt" => Some('<'),
+            "gt" => Some('>'),
+            "quot" => Some('"'),
+            "apos" => Some('\''),
+            "nbsp" => Some('\u{a0}'),
+            "ndash" => Some('–'),
+            "mdash" => Some('—'),
+            "hellip" => Some('…'),
+            "rsquo" => Some('’'),
+            "lsquo" => Some('‘'),
+            "rdquo" => Some('”'),
+            "ldquo" => Some('“'),
+            _ => None,
+        };
+        match code.and_then(char::from_u32).or(named) {
+            Some(ch) => ch.to_string(),
+            None => c.get(0).map_or(String::new(), |m| m.as_str().to_string()),
+        }
+    })
+    .into_owned()
+}
+
+/// The page's own name from its `<title>` ("About Us – Demo Shop" → "About Us").
+pub fn heading(title: &str) -> String {
+    for sep in [" – ", " — ", " | ", " - ", " · "] {
+        if let Some((first, _)) = title.split_once(sep) {
+            return first.trim().to_string();
+        }
+    }
+    title.trim().to_string()
+}
+
+/// The file a route's HTML is kept in under `.build-wp/pages/` (`/` → `front-page.html`,
+/// `/about-us/team/` → `about-us-team.html`).
+pub fn snapshot_name(path: &str) -> String {
+    let s = crate::output::slug(path.trim_matches('/'));
+    if path.trim_matches('/').is_empty() { "front-page.html".into() } else { format!("{s}.html") }
 }
 
 /// The template label for a set of body classes (WordPress's template hierarchy, as printed).
@@ -164,89 +242,99 @@ fn normalise(site: &SiteUrl, url: &str) -> Option<(String, String)> {
     Some((url, path))
 }
 
-/// Path → (full address, where it was found).
-type Candidates = BTreeMap<String, (String, BTreeSet<String>)>;
+/// (full address, role, where it was found, its own name).
+type Candidate = (String, Role, BTreeSet<String>, Option<String>);
+/// Path → its candidate.
+type Candidates = BTreeMap<String, Candidate>;
 
-/// Where the routes come from, before they're fetched.
-fn candidates(client: &Client, max_urls: usize, cancel: &dyn Fn() -> bool) -> (Candidates, Vec<String>, bool) {
-    let site = &client.site;
-    let mut out: Candidates = BTreeMap::new();
-    let add = |url: &str, source: &str, out: &mut Candidates| {
-        if let Some((url, path)) = normalise(site, url) {
-            out.entry(path).or_insert_with(|| (url, BTreeSet::new())).1.insert(source.to_string());
-        }
-    };
-    add(&site.home(), "probe", &mut out);
-    let maps = crate::sitemap::discover(client, max_urls, cancel);
-    for u in &maps.urls {
-        add(u, "sitemap", &mut out);
-    }
-    let mut limited = maps.limited;
-    // Every viewable post of every type, every used term, every author, from the REST API.
-    if client.rest_root.is_some() {
-        let types = client.get_json(&client.rest("wp/v2/types", &[])).map(|(v, _)| v).unwrap_or(Value::Null);
-        for (slug, t) in types.as_object().into_iter().flatten() {
-            if crate::content::SKIP_TYPES.contains(&slug.as_str()) {
-                continue;
-            }
-            let Some(base) = t.get("rest_base").and_then(Value::as_str) else { continue };
-            let ns = t.get("rest_namespace").and_then(Value::as_str).unwrap_or("wp/v2");
-            // A type's archive isn't in WordPress's sitemaps.
-            match t.get("has_archive") {
-                Some(Value::String(a)) if !a.is_empty() => add(&site.at(&format!("/{}/", a.trim_matches('/'))), "probe", &mut out),
-                Some(Value::Bool(true)) => add(&site.at(&format!("/{slug}/")), "probe", &mut out),
-                _ => {}
-            }
-            let route = format!("{ns}/{base}");
-            if let Ok(items) = client.collect(&route, &[("_fields", "link".into())], max_urls, cancel) {
-                for link in items.iter().filter_map(|i| i.get("link").and_then(Value::as_str)) {
-                    add(link, "rest", &mut out);
-                }
-            }
-        }
-        let taxes = client.get_json(&client.rest("wp/v2/taxonomies", &[])).map(|(v, _)| v).unwrap_or(Value::Null);
-        for t in taxes.as_object().into_iter().flat_map(|m| m.values()) {
-            let Some(base) = t.get("rest_base").and_then(Value::as_str) else { continue };
-            let ns = t.get("rest_namespace").and_then(Value::as_str).unwrap_or("wp/v2");
-            if let Ok(items) = client.collect(&format!("{ns}/{base}"), &[("_fields", "link,count".into()), ("hide_empty", "true".into())], max_urls, cancel) {
-                for link in items.iter().filter_map(|i| i.get("link").and_then(Value::as_str)) {
-                    add(link, "rest", &mut out);
-                }
-            }
-        }
-        if let Ok(users) = client.collect("wp/v2/users", &[("_fields", "link".into())], 500, cancel) {
-            for link in users.iter().filter_map(|i| i.get("link").and_then(Value::as_str)) {
-                add(link, "rest", &mut out);
-            }
-        }
-    }
-    add(&site.at("/?s=build-wp"), "probe", &mut out);
-    add(&site.at("/build-wp-missing-page-probe/"), "probe", &mut out);
-    if out.len() > max_urls {
-        limited = true;
-        let keep: BTreeSet<String> = out.keys().take(max_urls).cloned().collect();
-        out.retain(|k, _| keep.contains(k));
-    }
-    (out, maps.sitemaps, limited)
+/// Whether a sitemap file lists pages (WordPress's `wp-sitemap-posts-page-1.xml`, Yoast's and
+/// Rank Math's `page-sitemap.xml`).
+pub fn is_page_sitemap(url: &str) -> bool {
+    let file = url.rsplit('/').next().unwrap_or_default().to_ascii_lowercase();
+    file.starts_with("wp-sitemap-posts-page-") || file.starts_with("page-sitemap")
 }
 
-/// List and label every route. `workers` pages are fetched at a time; `progress` hears how far.
+/// The pages and examples to fetch. Pages come from the REST API (every published page), else
+/// from the page sitemaps; the front page is always there.
+fn candidates(client: &Client, examples: &[String], max_pages: usize, cancel: &dyn Fn() -> bool) -> (Candidates, Vec<String>, bool, Vec<String>) {
+    let site = &client.site;
+    let mut out: Candidates = BTreeMap::new();
+    let mut warnings = Vec::new();
+    let add = |url: &str, role: Role, source: &str, name: Option<String>, out: &mut Candidates| {
+        if let Some((url, path)) = normalise(site, url) {
+            let entry = out.entry(path).or_insert_with(|| (url, role, BTreeSet::new(), None));
+            entry.2.insert(source.to_string());
+            if entry.3.is_none() {
+                entry.3 = name;
+            }
+        }
+    };
+    add(&site.home(), Role::Page, "probe", None, &mut out);
+    let mut limited = false;
+    let mut from_rest = 0;
+    if client.rest_root.is_some() {
+        match client.collect("wp/v2/pages", &[("_fields", "link,title".into())], max_pages + 1, cancel) {
+            Ok(items) => {
+                limited |= items.len() > max_pages;
+                for item in items.iter().take(max_pages) {
+                    let Some(link) = item.get("link").and_then(Value::as_str) else { continue };
+                    let name = item.pointer("/title/rendered").and_then(Value::as_str).map(decode_entities).filter(|n| !n.is_empty());
+                    add(link, Role::Page, "rest", name, &mut out);
+                    from_rest += 1;
+                }
+            }
+            Err(e) => warnings.push(format!("The REST API didn't list the pages ({}); the sitemaps were used.", e.message)),
+        }
+    }
+    let mut sitemaps = Vec::new();
+    if from_rest == 0 {
+        let maps = crate::sitemap::discover(client, max_pages, &is_page_sitemap, cancel);
+        limited |= maps.limited;
+        for u in &maps.urls {
+            add(u, Role::Page, "sitemap", None, &mut out);
+        }
+        sitemaps = maps.sitemaps;
+        if maps.urls.is_empty() {
+            warnings.push("Neither the REST API nor a sitemap listed the pages: only the front page was found. Check that the site's REST API is on.".into());
+        }
+    }
+    if examples.is_empty() {
+        warnings.push("No example post was given: the post template can't be rebuilt or checked. Give the address of one post.".into());
+    }
+    for e in examples {
+        // A path on the site ("/news/hello/") is that address on it.
+        let e = &if e.starts_with('/') { format!("{}{e}", site.origin()) } else { e.clone() };
+        if site.owns(e) {
+            match out.get_mut(&site.path_of(e).unwrap_or_default()) {
+                Some(existing) => warnings.push(format!("{e} is a page of the site, so it's rebuilt as a page, not as a post template ({:?}).", existing.0)),
+                None => add(e, Role::Example, "example", None, &mut out),
+            }
+        } else {
+            warnings.push(format!("{e} isn't on this site ({}), so it was left out.", site.home()));
+        }
+    }
+    (out, sitemaps, limited, warnings)
+}
+
+/// List and label the pages and examples. `workers` pages are fetched at a time; `progress`
+/// hears how far.
 pub fn list(
     client: &Client,
-    max_urls: usize,
+    examples: &[String],
+    max_pages: usize,
     workers: usize,
     cancel: &(dyn Fn() -> bool + Sync),
     progress: &(dyn Fn(usize, usize) + Sync),
 ) -> Result<Routes, ToolError> {
-    let (found, sitemaps, limited) = candidates(client, max_urls, cancel);
+    let (found, sitemaps, limited, warnings) = candidates(client, examples, max_pages, cancel);
     let total = found.len();
     let done = std::sync::atomic::AtomicUsize::new(0);
     let pool = rayon::ThreadPoolBuilder::new().num_threads(workers.clamp(1, 16)).build().map_err(|e| ToolError::internal(e.to_string()))?;
-    let jobs: Vec<(String, String, BTreeSet<String>)> = found.into_iter().map(|(path, (url, sources))| (path, url, sources)).collect();
+    let jobs: Vec<(String, Candidate)> = found.into_iter().collect();
     let results: Vec<Result<Route, (String, String)>> = pool.install(|| {
         use rayon::prelude::*;
         jobs.into_par_iter()
-            .map(|(path, url, sources)| {
+            .map(|(path, (url, role, sources, name))| {
                 if cancel() {
                     return Err((url, "stopped".into()));
                 }
@@ -254,71 +342,80 @@ pub fn list(
                 let n = done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
                 progress(n, total);
                 let f = r.map_err(|e| (url.clone(), e.message))?;
+                if !(200..300).contains(&f.status) {
+                    return Err((url, format!("answered {}", f.status)));
+                }
                 let classes = body_classes(&f.body);
-                if classes.is_empty() && f.status != 404 {
-                    return Err((url, format!("answered {} without a WordPress <body class>", f.status)));
+                if classes.is_empty() {
+                    return Err((url, "has no WordPress <body class>".into()));
                 }
-                // A redirect to another address is that address's route, listed on its own.
-                if f.final_url.trim_end_matches('/') != url.trim_end_matches('/') && f.status != 404 && client.site.owns(&f.final_url) {
-                    return Err((url, format!("redirects to {}", f.final_url)));
-                }
-                let template = if classes.is_empty() { "404".to_string() } else { template_of(&classes) };
-                Ok(Route {
-                    title: title(&f.body),
-                    object_id: object_id(&classes),
-                    builder: builder_of(&classes, &f.body),
-                    status: f.status,
-                    url,
-                    path,
-                    template,
-                    sources: sources.into_iter().collect(),
-                    visual: false,
-                    body_classes: classes,
-                })
+                let mut route = classify(url, path, role, sources, f.status, f.body, classes);
+                route.name = name;
+                Ok(route)
             })
             .collect()
     });
     if cancel() {
         return Err(ToolError::cancelled());
     }
-    let mut routes = Routes { site: client.site.home(), limited, sitemaps, ..Routes::default() };
+    let mut ok = Vec::new();
+    let mut failed = Vec::new();
     for r in results {
         match r {
-            Ok(route) => routes.routes.push(route),
-            Err(f) => routes.failed.push(f),
+            Ok(route) => ok.push(route),
+            Err(f) => failed.push(f),
         }
     }
-    // A 404 probe is one route, whatever its address.
-    let mut seen_404 = false;
-    routes.routes.retain(|r| {
-        if r.template != "404" {
-            return true;
-        }
-        let keep = !seen_404;
-        seen_404 = true;
-        keep
-    });
-    routes.routes.sort_by(|a, b| a.path.cmp(&b.path));
-    pick_visual(&mut routes.routes);
-    for r in &routes.routes {
-        *routes.templates.entry(r.template.clone()).or_default() += 1;
-    }
+    let mut routes = finish(client.site.home(), ok, failed, warnings);
+    routes.limited = limited;
+    routes.sitemaps = sitemaps;
     Ok(routes)
 }
 
-/// Every page (front page, pages, page templates) is compared screenshot by screenshot; each other
-/// template, a few of its routes (the shortest addresses first).
-pub fn pick_visual(routes: &mut [Route]) {
-    let mut per: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-    for (i, r) in routes.iter().enumerate() {
-        per.entry(r.template.clone()).or_default().push(i);
+fn classify(url: String, path: String, role: Role, sources: BTreeSet<String>, status: u16, html: String, classes: Vec<String>) -> Route {
+    Route {
+        title: title(&html),
+        name: None,
+        object_id: object_id(&classes),
+        builder: builder_of(&classes, &html),
+        template: template_of(&classes),
+        status,
+        url,
+        path,
+        role,
+        sources: sources.into_iter().collect(),
+        visual: true,
+        body_classes: classes,
+        snapshot: None,
+        html,
     }
-    for (template, mut idx) in per {
-        let page = template == "front-page" || template == "page" || template.starts_with("page-template-");
-        idx.sort_by_key(|&i| (routes[i].path.len(), routes[i].path.clone()));
-        for (n, i) in idx.into_iter().enumerate() {
-            routes[i].visual = page || n < SAMPLES_PER_TEMPLATE;
+}
+
+/// Sort the routes, count their templates, and say what's off about the examples: one that
+/// isn't a post is rebuilt as a page; two of one post type keep only the first as the template.
+pub fn finish(site: String, mut routes: Vec<Route>, failed: Vec<(String, String)>, mut warnings: Vec<String>) -> Routes {
+    routes.sort_by(|a, b| (a.role, &a.path).cmp(&(b.role, &b.path)));
+    let mut example_templates = BTreeSet::new();
+    for r in routes.iter_mut().filter(|r| r.role == Role::Example) {
+        if !r.template.starts_with("single-") {
+            warnings.push(format!("{} looks like a {} rather than a post, so it's rebuilt as a page.", r.url, r.template));
+            r.role = Role::Page;
+        } else if !example_templates.insert(r.template.clone()) {
+            warnings.push(format!("{} is a second example of {}; the first one is the template, this one is checked against it.", r.url, r.template));
         }
+    }
+    routes.sort_by(|a, b| (a.role, &a.path).cmp(&(b.role, &b.path)));
+    let mut templates = BTreeMap::new();
+    for r in &routes {
+        *templates.entry(r.template.clone()).or_default() += 1;
+    }
+    Routes { site, routes, templates, limited: false, sitemaps: Vec::new(), failed, warnings }
+}
+
+impl Route {
+    /// The page's own name: the REST API's title, else the first part of its `<title>`.
+    pub fn display_name(&self) -> String {
+        self.name.clone().unwrap_or_else(|| heading(&self.title))
     }
 }
 
@@ -336,6 +433,16 @@ impl Routes {
     /// Routes for one template, compared or all.
     pub fn of(&self, template: &str) -> impl Iterator<Item = &Route> {
         self.routes.iter().filter(move |r| r.template == template)
+    }
+
+    /// The routes rebuilt as React pages.
+    pub fn pages(&self) -> impl Iterator<Item = &Route> {
+        self.routes.iter().filter(|r| r.role == Role::Page)
+    }
+
+    /// The example posts: the first of each template is that template's model.
+    pub fn examples(&self) -> impl Iterator<Item = &Route> {
+        self.routes.iter().filter(|r| r.role == Role::Example)
     }
 }
 
@@ -382,36 +489,60 @@ mod tests {
         assert_eq!(builder_of(&classes("single"), "<div class=\"wp-block-group\">").as_deref(), Some("gutenberg"));
     }
 
+    fn route(path: &str, template: &str, role: Role) -> Route {
+        Route {
+            url: format!("http://localhost{path}"),
+            path: path.into(),
+            template: template.into(),
+            role,
+            status: 200,
+            title: String::new(),
+            name: None,
+            object_id: None,
+            builder: None,
+            sources: vec![],
+            visual: true,
+            body_classes: vec![],
+            snapshot: None,
+            html: String::new(),
+        }
+    }
+
     #[test]
-    fn every_page_and_a_few_of_each_other_template_are_compared() {
-        let mut rs: Vec<Route> = (0..6)
-            .map(|i| Route {
-                url: String::new(),
-                path: format!("/post-{i}/"),
-                template: "single-post".into(),
-                status: 200,
-                title: String::new(),
-                object_id: None,
-                builder: None,
-                sources: vec![],
-                visual: false,
-                body_classes: vec![],
-            })
-            .chain((0..5).map(|i| Route {
-                url: String::new(),
-                path: format!("/page-{i}/"),
-                template: "page".into(),
-                status: 200,
-                title: String::new(),
-                object_id: None,
-                builder: None,
-                sources: vec![],
-                visual: false,
-                body_classes: vec![],
-            }))
-            .collect();
-        pick_visual(&mut rs);
-        assert_eq!(rs.iter().filter(|r| r.template == "single-post" && r.visual).count(), SAMPLES_PER_TEMPLATE);
-        assert!(rs.iter().filter(|r| r.template == "page").all(|r| r.visual));
+    fn examples_that_arent_posts_become_pages_and_one_template_per_type_is_kept() {
+        let r = finish(
+            "http://localhost/".into(),
+            vec![
+                route("/hello/", "single-post", Role::Example),
+                route("/about/", "page", Role::Page),
+                route("/second/", "single-post", Role::Example),
+                route("/category/news/", "category", Role::Example),
+                route("/", "front-page", Role::Page),
+            ],
+            vec![],
+            vec![],
+        );
+        let paths: Vec<(&str, Role)> = r.routes.iter().map(|x| (x.path.as_str(), x.role)).collect();
+        assert_eq!(
+            paths,
+            [("/", Role::Page), ("/about/", Role::Page), ("/category/news/", Role::Page), ("/hello/", Role::Example), ("/second/", Role::Example)]
+        );
+        assert_eq!(r.warnings.len(), 2, "{:?}", r.warnings);
+        assert!(r.warnings[0].contains("rebuilt as a page"));
+        assert!(r.warnings[1].contains("second example"));
+        assert_eq!(r.templates.get("single-post"), Some(&2));
+        assert!(r.routes.iter().all(|x| x.visual));
+    }
+
+    #[test]
+    fn knows_page_sitemaps() {
+        assert_eq!(snapshot_name("/"), "front-page.html");
+        assert_eq!(snapshot_name("/about-us/team/"), "about-us-team.html");
+        assert_eq!(heading("About Us – Demo Shop"), "About Us");
+        assert_eq!(heading("Demo Shop"), "Demo Shop");
+        assert!(is_page_sitemap("http://x/wp-sitemap-posts-page-1.xml"));
+        assert!(is_page_sitemap("http://x/page-sitemap.xml"));
+        assert!(!is_page_sitemap("http://x/wp-sitemap-posts-post-1.xml"));
+        assert!(!is_page_sitemap("http://x/post-sitemap.xml"));
     }
 }

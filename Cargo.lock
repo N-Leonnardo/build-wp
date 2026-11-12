@@ -937,6 +937,7 @@ dependencies = [
  "build-wp-platform",
  "build-wp-setup",
  "build-wp-testkit",
+ "build-wp-wordpress",
  "eframe",
  "egui",
  "egui_extras",

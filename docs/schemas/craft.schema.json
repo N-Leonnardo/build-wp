@@ -165,6 +165,17 @@
       "format": "uint32",
       "default": 0,
       "minimum": 0
+    },
+    "wordpress": {
+      "description": "A WordPress rebuild: the site's folder and the example posts each post template is built\nfrom (the target is the running site's address).",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/WordPressSource"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [
@@ -405,6 +416,27 @@
             "kind"
           ]
         }
+      ]
+    },
+    "WordPressSource": {
+      "description": "Where a WordPress rebuild comes from.",
+      "type": "object",
+      "properties": {
+        "examples": {
+          "description": "Addresses of example posts: one per post type is enough. Each becomes the template every\nother post of its type is shown with; the pages are rebuilt one by one.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "root": {
+          "description": "The WordPress folder (the one with wp-config.php and wp-content/).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "root"
       ]
     }
   }

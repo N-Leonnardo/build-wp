@@ -45,6 +45,8 @@ const fn a(ui: &'static str, does: &'static str, headless: Headless) -> Action {
 const ACTIONS: &[Action] = &[
     // ---- Projects: making something --------------------------------------------------------
     a("start_make",          "start a new project from the Home prompt",       Cli("rebuild <target> <request> --build-with --backend --generate-assets")),
+    a("start_wordpress",     "rebuild a WordPress site from its folder, address and example posts", Cli("rebuild <target> <request> --wordpress-root --example-post --project-folder --backend")),
+    a("look_for_wordpress",  "find WordPress folders near the app",            Tool(&["wp_root_check"])),
     a("New project › Work on my project", "edit a project the person already has, in place", Cli("rebuild <target> <request> --project-folder --existing")),
     a("set_backend_enabled", "turn an AI on or off",                           Cli("ai on <name> / ai off <name>")),
     a("remove_backend",      "remove an AI and its key",                       Cli("ai remove <name>")),
@@ -211,7 +213,14 @@ fn is_method_row(ui: &str) -> bool {
 
 /// Every tool the shipped apps have: the engine's plus the AI and setup layers' (as `Engine::shared`).
 fn registry() -> Registry {
-    Registry::new(build_wp_engine::tools::all().into_iter().chain(build_wp_ai::tools()).chain(build_wp_setup::tools::specs()).collect())
+    Registry::new(
+        build_wp_engine::tools::all()
+            .into_iter()
+            .chain(build_wp_ai::tools())
+            .chain(build_wp_setup::tools::specs())
+            .chain(build_wp_wordpress::tools())
+            .collect(),
+    )
 }
 
 #[test]

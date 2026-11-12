@@ -249,9 +249,9 @@ impl CraftApp {
         }
         let (hub, name, model) = (self.hub.clone(), name.to_string(), model.to_string());
         self.jobs.spawn(tr("Change an AI's model"), false, move |_| {
-            let result = hub.set_model(&name, &model).and_then(|_| {
-                hub.options().get(&name).cloned().ok_or_else(|| build_wp_engine::evidence::ToolError::invalid("The AI backend was removed."))
-            });
+            let result = hub
+                .set_model(&name, &model)
+                .and_then(|_| hub.options().get(&name).cloned().ok_or_else(|| build_wp_engine::evidence::ToolError::invalid("The AI backend was removed.")));
             Ok(crate::Done::ModelChanged { name, model, result })
         });
     }

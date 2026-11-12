@@ -172,7 +172,8 @@ fn clean_room_refuses_to_look_inside_and_says_how_to_turn_on_deep_mode() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("sample.bin");
     std::fs::write(&file, b"\x7fELF not really").unwrap();
-    let out = cli(&["core-target-open", file.to_str().unwrap()], cfg.path());
+    // Build WP starts in Deep mode; Clean room is asked for here.
+    let out = cli(&["--clean-room", "core-target-open", file.to_str().unwrap()], cfg.path());
     assert_eq!(out.code, Some(1), "{}", out.stdout_text());
     let v: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(v["error"]["details"]["reason"], "clean_room", "{v}");

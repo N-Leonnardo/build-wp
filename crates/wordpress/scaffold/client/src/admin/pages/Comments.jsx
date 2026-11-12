@@ -1,10 +1,14 @@
 import { useEffect, useState } from 'react';
 import { api } from '../../shared/api.js';
+import { useAdmin } from '../context.js';
 import Pager from '../components/Pager.jsx';
 
 const TABS = ['pending', 'approved', 'spam', 'trash', 'all'];
 
+// Comment moderation: comments wait in Pending until approved (Settings → "Comments wait for
+// approval"); approved ones show on the site. Spam and Trash keep them out of sight.
 export default function Comments() {
+  const { refreshCounts } = useAdmin();
   const [status, setStatus] = useState('pending');
   const [page, setPage] = useState(1);
   const [result, setResult] = useState(null);
@@ -18,6 +22,7 @@ export default function Comments() {
   const act = async (c, next) => {
     await (next === 'delete' ? api(`/api/admin/comments/${c._id}`, { method: 'DELETE' }) : api(`/api/admin/comments/${c._id}`, { method: 'PUT', body: { status: next } })).catch((e) => setError(e.message));
     load();
+    refreshCounts?.();
   };
 
   return (

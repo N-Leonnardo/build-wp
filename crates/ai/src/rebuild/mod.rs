@@ -61,7 +61,7 @@ pub mod tools;
 use brief::*;
 pub use kinds::{
     AppKind, BriefCx, BuildCheck, Check, CheckCx, CheckStop, DetectCx, GameKind, KindRegistry, KindWords, MechanicsCheck, TargetKind, WebVisualCheck,
-    WebsiteKind,
+    WebsiteKind, WordPressKind,
 };
 pub use locate::game_folder;
 use locate::*;
@@ -1620,9 +1620,7 @@ pub fn replaced_builder_notice(saved: &str, used: &str) -> String {
 pub fn builder_backend(cfg: &crate::AiConfig, named: Option<&str>) -> Result<crate::BackendEntry, ToolError> {
     if let Some(n) = named {
         let Some(entry) = cfg.get(n) else {
-            return Err(
-                ToolError::invalid(format!("No AI backend named {n:?}")).with_remediation("See `build-wp-cli ai list`, or add one in Settings → AI.")
-            );
+            return Err(ToolError::invalid(format!("No AI backend named {n:?}")).with_remediation("See `build-wp-cli ai list`, or add one in Settings → AI."));
         };
         if !entry.config.enabled {
             return Err(ToolError::new(ErrorCode::BadSettings, format!("{} is turned off.", entry.config.name))

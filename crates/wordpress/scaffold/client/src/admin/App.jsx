@@ -18,6 +18,13 @@ import Users from './pages/Users.jsx';
 // media, comments, form submissions, users and settings, as the site's schema describes them.
 export default function App() {
   const [state, setState] = useState({ loading: true });
+  const [counts, setCounts] = useState({ comments: 0, submissions: 0 });
+
+  const refreshCounts = useCallback(() => {
+    api('/api/admin/stats')
+      .then((s) => setCounts({ comments: s.pendingComments ?? 0, submissions: s.unreadSubmissions ?? 0 }))
+      .catch(() => {});
+  }, []);
 
   const load = useCallback(async () => {
     try {
@@ -27,10 +34,11 @@ export default function App() {
       if (!me.user || !can(me.user, 'author')) return setState({ loading: false, user: null, member: Boolean(me.user) });
       const schema = await api('/api/admin/schema');
       setState({ loading: false, user: me.user, schema });
+      refreshCounts();
     } catch (e) {
       setState({ loading: false, error: e.message });
     }
-  }, []);
+  }, [refreshCounts]);
 
   useEffect(() => {
     load();
@@ -48,7 +56,7 @@ export default function App() {
   };
 
   return (
-    <AdminContext.Provider value={{ user, schema, reload: load }}>
+    <AdminContext.Provider value={{ user, schema, reload: load, refreshCounts }}>
       <div className="adm">
         <aside className="adm-nav">
           <a className="adm-brand" href="/">
@@ -71,8 +79,16 @@ export default function App() {
               </NavLink>
             ))}
           <NavLink to="/media">Media</NavLink>
-          {can(user, 'editor') && <NavLink to="/comments">Comments</NavLink>}
-          {can(user, 'editor') && <NavLink to="/submissions">Form submissions</NavLink>}
+          {can(user, 'editor') && (
+            <NavLink to="/comments">
+              Comments {counts.comments > 0 && <span className="adm-count">{counts.comments}</span>}
+            </NavLink>
+          )}
+          {can(user, 'editor') && (
+            <NavLink to="/submissions">
+              Form submissions {counts.submissions > 0 && <span className="adm-count">{counts.submissions}</span>}
+            </NavLink>
+          )}
           {can(user, 'admin') && <NavLink to="/users">Users</NavLink>}
           {can(user, 'admin') && <NavLink to="/settings">Settings</NavLink>}
           <div className="adm-me">

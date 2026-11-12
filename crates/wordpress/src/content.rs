@@ -53,10 +53,22 @@ const SKIP_TAXONOMIES: &[&str] = &[
     "product_shipping_class",
 ];
 
+/// Which items are exported.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Scope {
+    /// Every item of every type (posts, pages, custom types).
+    All,
+    /// Only these items, by post type and id: the example posts each template is built from.
+    /// Pages are left out (they're rebuilt as React pages); terms, menus, forms and settings
+    /// still come along.
+    Examples(Vec<(String, u64)>),
+}
+
 #[derive(Debug, Clone)]
 pub struct Options {
     /// Most items read from one collection.
     pub max_items: usize,
+    pub scope: Scope,
     /// Copy the media files from wp-content/uploads into the server's uploads folder.
     pub copy_uploads: bool,
     /// The WordPress root (for copying uploads and the database fallback).
@@ -69,7 +81,7 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        Options { max_items: 100_000, copy_uploads: true, root: None, use_db: false, db_host: None }
+        Options { max_items: 100_000, scope: Scope::All, copy_uploads: true, root: None, use_db: false, db_host: None }
     }
 }
 
@@ -324,27 +336,50 @@ pub fn export(
     w.save("types.json", types.clone())?;
     w.save("taxonomies.json", taxonomies.clone())?;
 
-    // Every item of every content type.
+    // The items of every content type (or only the examples).
     let statuses = if auth { "publish,future,draft,pending,private" } else { "publish" };
     let mut total_items = 0;
+    let mut exported_ids: Vec<u64> = Vec::new();
+    let mut featured: Vec<u64> = Vec::new();
     for (slug, t) in types.as_object().into_iter().flatten() {
         check(cancel)?;
         if SKIP_TYPES.contains(&slug.as_str()) {
             continue;
         }
+        let wanted: Option<Vec<u64>> = match &opts.scope {
+            Scope::All => None,
+            Scope::Examples(list) => Some(list.iter().filter(|(t, _)| t == slug).map(|(_, id)| *id).collect()),
+        };
+        if wanted.as_ref().is_some_and(Vec::is_empty) {
+            continue;
+        }
         let Some(base) = t.get("rest_base").and_then(Value::as_str) else { continue };
         let ns = t.get("rest_namespace").and_then(Value::as_str).unwrap_or("wp/v2");
         progress(&format!("{slug} items"));
-        let mut q = vec![("context", ctx.to_string()), ("orderby", "id".into()), ("order", "asc".into())];
-        if auth {
-            q.push(("status", statuses.into()));
-        }
-        let items = client.collect(&format!("{ns}/{base}"), &q, max, cancel).or_else(|e| {
-            if auth && e.code == ErrorCode::ProgramFailed { client.collect(&format!("{ns}/{base}"), &[("context", ctx.into())], max, cancel) } else { Err(e) }
-        });
+        let items = match &wanted {
+            Some(ids) => ids
+                .iter()
+                .map(|id| client.get_json(&client.rest(&format!("{ns}/{base}/{id}"), &[("context", ctx.into())])).map(|(v, _)| v))
+                .collect::<Result<Vec<_>, _>>(),
+            None => {
+                let mut q = vec![("context", ctx.to_string()), ("orderby", "id".into()), ("order", "asc".into())];
+                if auth {
+                    q.push(("status", statuses.into()));
+                }
+                client.collect(&format!("{ns}/{base}"), &q, max, cancel).or_else(|e| {
+                    if auth && e.code == ErrorCode::ProgramFailed {
+                        client.collect(&format!("{ns}/{base}"), &[("context", ctx.into())], max, cancel)
+                    } else {
+                        Err(e)
+                    }
+                })
+            }
+        };
         match items {
             Ok(items) => {
                 total_items += items.len();
+                exported_ids.extend(items.iter().filter_map(|i| i.get("id").and_then(Value::as_u64)));
+                featured.extend(items.iter().filter_map(|i| i.get("featured_media").and_then(Value::as_u64)).filter(|id| *id > 0));
                 w.count(&format!("posts/{slug}"), items.len());
                 w.save(&format!("posts/{slug}.json"), Value::Array(items.into_iter().map(tidy).collect()))?;
             }
@@ -352,6 +387,8 @@ pub fn export(
         }
     }
     w.count("items", total_items);
+    let examples_only = matches!(opts.scope, Scope::Examples(_));
+    let ids_list = |ids: &[u64]| ids.iter().map(u64::to_string).collect::<Vec<_>>().join(",");
 
     // Terms.
     for (slug, t) in taxonomies.as_object().into_iter().flatten() {
@@ -371,9 +408,18 @@ pub fn export(
         }
     }
 
-    // Media, and their files.
+    // Media, and their files (for the examples: their featured images).
     progress("media");
-    let media = client.collect("wp/v2/media", &[("context", ctx.into())], max, cancel).unwrap_or_else(|e| {
+    let media = if examples_only {
+        if featured.is_empty() {
+            Ok(Vec::new())
+        } else {
+            client.collect("wp/v2/media", &[("context", ctx.into()), ("include", ids_list(&featured))], max, cancel)
+        }
+    } else {
+        client.collect("wp/v2/media", &[("context", ctx.into())], max, cancel)
+    };
+    let media = media.unwrap_or_else(|e| {
         w.gap(format!("media: {}", e.message));
         Vec::new()
     });
@@ -441,9 +487,14 @@ pub fn export(
         w.gap("menus: menus and widgets need an Application Password (or the database fallback); the header and footer links are read from the pages instead.");
     }
 
-    // Comments (public ones; author emails are never exported).
+    // Comments (public ones; author emails are never exported), of the examples only when that's the scope.
     progress("comments");
-    match client.collect("wp/v2/comments", &[("_fields", "id,post,parent,author_name,author_url,date,date_gmt,content,status,type,link".into())], max, cancel) {
+    let mut comment_query = vec![("_fields", "id,post,parent,author_name,author_url,date,date_gmt,content,status,type,link".to_string())];
+    if examples_only {
+        comment_query.push(("post", ids_list(&exported_ids)));
+    }
+    let comments = if examples_only && exported_ids.is_empty() { Ok(Vec::new()) } else { client.collect("wp/v2/comments", &comment_query, max, cancel) };
+    match comments {
         Ok(c) => {
             w.count("comments", c.len());
             w.save("comments.json", Value::Array(c))?;
@@ -490,8 +541,8 @@ pub fn export(
     w.count("forms", forms.len());
     w.save("forms.json", Value::Array(forms))?;
 
-    // WooCommerce's public Store API: prices, images, attributes and stock, as shown.
-    if namespaces.iter().any(|n| n == "wc/store/v1" || n == "wc/store") {
+    // WooCommerce's public Store API: prices, images, attributes and stock, as shown (whole exports only).
+    if !examples_only && namespaces.iter().any(|n| n == "wc/store/v1" || n == "wc/store") {
         progress("products");
         let route = if namespaces.iter().any(|n| n == "wc/store/v1") { "wc/store/v1/products" } else { "wc/store/products" };
         match client.collect(route, &[], max, cancel) {

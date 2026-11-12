@@ -1,9 +1,10 @@
 import { lazy } from 'react';
+import { siteTemplates } from './site.js';
 
-// One template per WordPress template, each its own chunk, loaded only when a page needs it.
-// The server names the template (single-product, page-template-landing, taxonomy-venue…) and
-// the hierarchy to fall back through; add a template here under the name the server gives
-// (see .build-wp/routes.json for every name this site uses).
+// The templates content from the database is shown with, each its own chunk, loaded only when a
+// page needs it. The server names the template (single-post, single-event…) and the hierarchy to
+// fall back through. The site's own (one per example post) are listed in ./site.js; these are
+// the fallbacks.
 export const templates = {
   index: lazy(() => import('./Index.jsx')),
   singular: lazy(() => import('./Single.jsx')),
@@ -13,6 +14,7 @@ export const templates = {
   search: lazy(() => import('./Search.jsx')),
   404: lazy(() => import('./NotFound.jsx')),
   'login-required': lazy(() => import('./LoginRequired.jsx')),
+  ...siteTemplates,
 };
 
 /// The first template in the hierarchy that exists.

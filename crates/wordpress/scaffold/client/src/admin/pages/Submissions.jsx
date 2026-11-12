@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import { api } from '../../shared/api.js';
+import { useAdmin } from '../context.js';
 import Pager from '../components/Pager.jsx';
 
 export default function Submissions() {
+  const { refreshCounts } = useAdmin();
   const [forms, setForms] = useState([]);
   const [form, setForm] = useState('');
   const [page, setPage] = useState(1);
@@ -19,7 +21,11 @@ export default function Submissions() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [form, page]);
 
-  const view = async (s) => setOpen(await api(`/api/admin/submissions/${s._id}`).catch((e) => setError(e.message)));
+  const view = async (s) => {
+    setOpen(await api(`/api/admin/submissions/${s._id}`).catch((e) => setError(e.message)));
+    load();
+    refreshCounts?.();
+  };
   const remove = async (s) => {
     if (!window.confirm('Delete this submission?')) return;
     await api(`/api/admin/submissions/${s._id}`, { method: 'DELETE' }).catch((e) => setError(e.message));

@@ -459,15 +459,15 @@ pub fn uninstall(host: &Host) -> UninstallReport {
     let mut partial = false;
     for (c, old, new) in targets {
         let backup = backup_path(&c.config);
-        let r = build_wp_platform::backup_once(&c.config, &backup)
-            .and_then(|_| build_wp_platform::write_atomic_private(&c.config, new.as_bytes()))
-            .and_then(|_| {
+        let r = build_wp_platform::backup_once(&c.config, &backup).and_then(|_| build_wp_platform::write_atomic_private(&c.config, new.as_bytes())).and_then(
+            |_| {
                 let t = std::fs::read_to_string(&c.config).map_err(|e| ToolError::io(c.config.display(), e))?;
                 match config::read_entry(c, &t) {
                     Ok(None) => Ok(()),
                     _ => Err(ToolError::new(ErrorCode::FileError, "the entry is still there after removal")),
                 }
-            });
+            },
+        );
         let (outcome, error) = match r {
             Ok(()) => (Outcome::Removed, None),
             Err(e) => {

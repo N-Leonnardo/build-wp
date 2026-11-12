@@ -3,12 +3,12 @@
 //! refused, so nothing outside the project happens without a person).
 
 use crate::{Cli, INTERRUPTED, make_engine};
-use clap::Args;
 use build_wp_ai::rebuild::{self, RebuildRun, RunEvent, RunOptions};
 use build_wp_ai::{AgentEvent, AiHub, BackendKind};
 use build_wp_engine::inbox::{Answer, Request, RequestKind};
 use build_wp_engine::workspace::Workspace;
 use build_wp_evidence::ToolError;
+use clap::Args;
 use std::io::{BufRead as _, Write as _};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
@@ -59,6 +59,17 @@ pub struct RebuildArgs {
     /// within the project's asset budget). Change it later with `project-assets-allow`.
     #[arg(long)]
     pub generate_assets: bool,
+    /// Rebuild a WordPress site in React, Node and MongoDB: the folder with its files
+    /// (wp-config.php, wp-content/). The target is the address it runs at; the project goes in
+    /// --project-folder, or in build-wp/output/<site> beside the WordPress folder. The
+    /// Application Password, if the site needs one, is read from BUILD_WP_WP_USER and
+    /// BUILD_WP_WP_APP_PASSWORD.
+    #[arg(long, conflicts_with_all = ["continue_in", "build_with", "projects_dir", "existing", "generate_assets"])]
+    pub wordpress_root: Option<PathBuf>,
+    /// With --wordpress-root: the address of a post its post type's template is made from (repeat
+    /// for each post type).
+    #[arg(long, requires = "wordpress_root")]
+    pub example_post: Vec<String>,
 }
 
 pub fn rebuild(cli: &Cli, a: &RebuildArgs) -> u8 {
@@ -119,6 +130,21 @@ fn run(cli: &Cli, a: &RebuildArgs) -> Result<bool, ToolError> {
     }
     let (ws, message) = match &a.continue_in {
         Some(dir) => (Workspace::open(&std::path::absolute(dir).map_err(|e| ToolError::io(dir.display(), e))?)?, (!a.resume).then(|| a.request.clone())),
+        None if a.wordpress_root.is_some() => {
+            let root = a.wordpress_root.as_deref().map(std::path::absolute).transpose().map_err(|e| ToolError::io("--wordpress-root", e))?.unwrap_or_default();
+            let root = build_wp_wordpress::root::check(&root)?.root;
+            let site = a.target.split_once("://").map_or(a.target.as_str(), |(_, rest)| rest);
+            let folder = match a.project_folder.as_deref() {
+                Some(f) => std::path::absolute(f).map_err(|e| ToolError::io("--project-folder", e))?,
+                None => build_wp_wordpress::output::default_output(&root, site),
+            };
+            let folder = build_wp_wordpress::output::check(&folder, Some(&root))?;
+            let settings = engine.session().settings.clone();
+            let (ws, attached) =
+                rebuild::project::new_wordpress_project(&settings, &root, &a.target, &a.example_post, &folder, &a.request, a.backend.as_deref())?;
+            engine.session().remember_project(&ws.root)?;
+            (ws, rebuild::project::attached_request(attached, &a.request).filter(|m| !m.trim().is_empty()))
+        }
         None => {
             use build_wp_ai::rebuild::project::Place;
             use build_wp_engine::workspace::ExistingFiles;

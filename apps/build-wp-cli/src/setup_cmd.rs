@@ -2,8 +2,8 @@
 
 use crate::output::Format;
 use crate::{emit, fail, out};
-use clap::Args;
 use build_wp_setup::{ActionKind, CheckStatus, DoctorRequest, Host, PlanRequest};
+use clap::Args;
 use serde_json::{Value, json};
 use std::io::IsTerminal as _;
 

@@ -70,9 +70,9 @@ pub fn specs() -> Vec<ToolSpec> {
         ),
         spec(
             "wp_routes_list",
-            "List every page of the site",
-            "List every address the running site answers (sitemaps, every viewable post, term and author from the REST API, the front page, search, a missing page) and label each with the template WordPress rendered it with, from its <body> classes. Marks every page and a few routes of each other template for screenshot comparison. Writes .build-wp/routes.json.",
-            "Finds every page of the site and which template each uses.",
+            "List the pages and the example posts",
+            "List every page of the running site (the front page, the posts page and each published page, from the REST API or the page sitemaps) and the example posts given (the address of one post per post type: it becomes the template every other post of that type is shown with). Labels each with the template WordPress rendered it with, from its <body> classes, keeps its HTML in .build-wp/pages/, and marks them all for screenshot comparison. Other posts aren't listed or checked. Writes .build-wp/routes.json.",
+            "Finds every page of the site, and the example post each post template is rebuilt from.",
             fetches,
             schema_of::<RoutesParams>,
             routes_list,
@@ -80,8 +80,8 @@ pub fn specs() -> Vec<ToolSpec> {
         spec(
             "wp_content_export",
             "Export the site's content",
-            "Export posts, pages, custom post types, terms, menus, media, comments, authors, forms, widgets and settings through the REST API into content/ in the output folder (the Application Password adds private items), copy the media files into server/uploads, and optionally read post meta, options, menus and forms from MySQL. The site's own address is removed from every value.",
-            "Copies the site's posts, pages, media and menus for the rebuilt site.",
+            "Export the site's content through the REST API into content/ in the output folder, where the seed loads it into MongoDB. By default only the example posts (scope examples; run wp_routes_list first) with the terms, menus, forms, authors and settings around them: the pages are rebuilt in React, and the other posts are loaded from the database later. Scope all exports every item of every type. The Application Password adds private items; media files of what's exported are copied into server/uploads; MySQL can add post meta, options, menus and forms. The site's own address is removed from every value.",
+            "Copies the example posts (and menus, terms and settings) for the rebuilt site.",
             fetches,
             schema_of::<ExportParams>,
             content_export,
@@ -98,7 +98,7 @@ pub fn specs() -> Vec<ToolSpec> {
         spec(
             "wp_scaffold_write",
             "Write the app skeleton",
-            "Write the React + Node + MongoDB skeleton into the output folder: server (Express, Mongoose, address resolver, admin API with logins and roles, forms, comments, members, seed), site client (React Router, one lazily loaded template per WordPress template), admin portal, docker-compose.yml. Files already there are kept unless force is true.",
+            "Write the React + Node + MongoDB skeleton into the output folder: server (Express, Mongoose, address resolver, admin API with logins and roles, forms, comments and their moderation, members, seed), site client (React Router), admin portal, docker-compose.yml. With .build-wp/routes.json there, also a React page for every page of the site and a template for each example post, each loaded on demand. Files already there are kept unless force is true (the page and template lists are always rewritten).",
             "Writes the starting point of the rebuilt site.",
             writes,
             schema_of::<ScaffoldParams>,
@@ -146,9 +146,13 @@ pub struct RoutesParams {
     pub url: String,
     /// The folder the rebuilt site goes in (absolute path).
     pub output: String,
-    /// Most addresses listed (default 5000).
+    /// Addresses of example posts: one per post type is enough (it becomes the template every
+    /// other post of that type is shown with).
     #[serde(default)]
-    pub max_urls: Option<usize>,
+    pub example_posts: Vec<String>,
+    /// Most pages listed (default 500).
+    #[serde(default)]
+    pub max_pages: Option<usize>,
     /// Pages fetched at a time (default 6, at most 16).
     #[serde(default)]
     pub workers: Option<usize>,
@@ -164,6 +168,10 @@ pub struct ExportParams {
     /// The WordPress folder, for copying media files and the database fallback.
     #[serde(default)]
     pub root: Option<String>,
+    /// `examples` (default): only the example posts from routes.json, with terms, menus, forms,
+    /// authors and settings. `all`: every item of every type.
+    #[serde(default)]
+    pub scope: Option<String>,
     /// Copy the media files into server/uploads (default true; needs root).
     #[serde(default)]
     pub copy_uploads: Option<bool>,
@@ -313,19 +321,34 @@ fn routes_list(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput, ToolError
     let progress = |n: usize, total: usize| {
         report(build_wp_engine::tool::Progress { fraction: Some(n as f32 / total.max(1) as f32), message: format!("Labelled {n} of {total} pages") })
     };
-    let routes = crate::routes::list(&client, p.max_urls.unwrap_or(5000).max(1), p.workers.unwrap_or(6), &is_cancelled, &progress)?;
+    let routes = crate::routes::list(
+        &client,
+        &p.example_posts,
+        p.max_pages.unwrap_or(crate::routes::MAX_PAGES).max(1),
+        p.workers.unwrap_or(6),
+        &is_cancelled,
+        &progress,
+    )?;
+    // Each page's HTML, for the builder to match.
+    let mut routes = routes;
+    for r in &mut routes.routes {
+        let name = crate::routes::snapshot_name(&r.path);
+        build_wp_platform::fs::write_atomic(&layout.study().join("pages").join(&name), r.html.as_bytes())?;
+        r.snapshot = Some(format!(".build-wp/pages/{name}"));
+    }
     routes.save(&layout.routes())?;
-    let visual = routes.routes.iter().filter(|r| r.visual).count();
+    let list = |role: crate::routes::Role| {
+        routes.routes.iter().filter(|r| r.role == role).map(|r| json!({"path": r.path, "template": r.template, "title": r.title})).collect::<Vec<_>>()
+    };
     Ok(ToolOutput::Value(json!({
         "routes_file": layout.routes(),
-        "count": routes.routes.len(),
+        "pages": list(crate::routes::Role::Page),
+        "examples": list(crate::routes::Role::Example),
         "templates": routes.templates,
-        "compared_by_screenshot": visual,
         "builders": routes.routes.iter().filter_map(|r| r.builder.clone()).collect::<std::collections::BTreeSet<_>>(),
-        "failed": routes.failed.len(),
-        "failed_examples": routes.failed.iter().take(10).collect::<Vec<_>>(),
+        "warnings": routes.warnings,
+        "failed": routes.failed,
         "limited": routes.limited,
-        "sitemaps": routes.sitemaps,
     })))
 }
 
@@ -337,8 +360,20 @@ fn content_export(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput, ToolEr
         return Err(ToolError::invalid("The database fallback needs the WordPress folder (root) for its login."));
     }
     let mut client = client_for(ctx, &p.url, Duration::from_secs(60))?;
+    let scope = match p.scope.as_deref().unwrap_or("examples") {
+        "all" => content::Scope::All,
+        "examples" => {
+            let routes = Routes::load(&layout.routes()).ok_or_else(|| {
+                ToolError::new(ErrorCode::NotFound, "There's no routes.json in this output folder yet, so the example posts aren't known.")
+                    .with_remediation("Run wp_routes_list with the example post addresses first, or use scope all.")
+            })?;
+            content::Scope::Examples(routes.examples().filter_map(|r| Some((r.template.strip_prefix("single-")?.to_string(), r.object_id?))).collect())
+        }
+        other => return Err(ToolError::invalid(format!("scope must be examples or all, not {other:?}."))),
+    };
     let opts = Options {
         max_items: p.max_items.unwrap_or(100_000).max(1),
+        scope,
         copy_uploads: p.copy_uploads.unwrap_or(true),
         root: root.clone(),
         use_db: p.use_db,
@@ -399,7 +434,18 @@ fn scaffold_write(_ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput, ToolE
         site_title: title,
     };
     let written = crate::scaffold::write(&layout.root, &vars, p.force)?;
-    Ok(ToolOutput::Value(json!({"output": layout.root, "written": written.written.len(), "kept": written.kept, "files": written.written})))
+    let pages = match Routes::load(&layout.routes()) {
+        Some(routes) => Some(crate::scaffold::write_pages(&layout.root, &routes)?),
+        None => None,
+    };
+    Ok(ToolOutput::Value(json!({
+        "output": layout.root,
+        "written": written.written.len(),
+        "kept": written.kept,
+        "files": written.written,
+        "pages": pages,
+        "note": if pages.is_none() { "No .build-wp/routes.json yet: run wp_routes_list, then this again, to add the site's pages." } else { "" },
+    })))
 }
 
 fn secrets_check(_ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput, ToolError> {

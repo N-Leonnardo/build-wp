@@ -27,6 +27,13 @@ found_by = ["package.json", "Cargo.toml", "go.mod", "pom.xml", "build.gradle", "
 steps = "Use what their request names; otherwise choose the stack yourself: the one that best fits the request and the original. If the request names none and the capture shows what the original is built with (the script and stylesheet addresses in capture.json and page.html, for example /_next/ for Next.js or /_nuxt/ for Nuxt), use the same. For a website, create the project in app/ with a \"build\" script in package.json, then run `npm install` and `npm run build` from app/ until it succeeds: the output must be static files in app/dist, app/out or app/build (index.html at its top and each other page at its own path) that work when served as static files."
 
 [[stack]]
+name = "React + Node + MongoDB"
+site = true
+asked_by = [" wordpress "]
+uses = ["mongoose"]
+steps = "Build WP has written the project in app/: the React site (client/, Vite and React Router, with one file per page in client/src/site/pages/ and one template per post type in client/src/site/templates/), its Node API (server/, Express and Mongoose) and MongoDB (docker-compose.yml). Keep that structure and the API as it is. Run `npm install` and `npm run build` from app/ until it succeeds: the site builds into app/client/dist, which must work when served as static files (the pages show without the API)."
+
+[[stack]]
 name = "Phaser"
 asked_by = [" in phaser ", " with phaser ", " using phaser ", " use phaser "]
 uses = ["phaser"]

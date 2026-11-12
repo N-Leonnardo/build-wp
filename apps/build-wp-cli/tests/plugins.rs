@@ -43,7 +43,7 @@ fn an_mcp_server_becomes_a_toolset_of_proxied_tools() {
 
     // A plugin's tool may look at anything, so Clean room doesn't run it.
     let dir = projects.path().to_str().unwrap();
-    let refused = cli(&["selfmcp-project-list", "--projects-dir", dir, "--format", "json"], cfg.path());
+    let refused = cli(&["--clean-room", "selfmcp-project-list", "--projects-dir", dir, "--format", "json"], cfg.path());
     let v: Value = serde_json::from_slice(&refused.stdout).unwrap();
     assert_eq!(v["error"]["details"]["reason"], "clean_room", "{v}");
 

@@ -8,9 +8,7 @@ use build_wp_analysis::web_har::{HarOptions, inspect_har};
 use build_wp_analysis::web_scripts::{
     ExtractedScripts, ScriptBudget, parse_map, plan_layout, scripts_from_capture_within, scripts_from_har_within, trace_location,
 };
-use build_wp_evidence::{
-    Authority, Confidence, Coverage, CoverageStatus, ErrorCode, EvidenceBuilder, Limitation, Location, Subject, ToolError, sha256_hex,
-};
+use build_wp_evidence::{Authority, Confidence, Coverage, CoverageStatus, ErrorCode, EvidenceBuilder, Limitation, Location, Subject, ToolError, sha256_hex};
 use build_wp_js::recover::{RewriteLevel, pretty_print, recover_modules, safe_module_path};
 use schemars::JsonSchema;
 use serde::Deserialize;

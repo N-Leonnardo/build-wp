@@ -106,3 +106,44 @@ pub fn new_project(
     apply_new_project_fields(&mut ws, attached, stack.map(|s| s.name.as_str()), settings.assets.budget(), generate_assets, builder)?;
     Ok(ws)
 }
+
+/// What a WordPress rebuild is asked to do when the person types nothing else.
+pub const WORDPRESS_REQUEST: &str = "Rebuild this WordPress site in React, Node and MongoDB: every page, and a template for each example post.";
+
+/// A WordPress rebuild of the site running at `url`, whose files are in `wp_root`, in `folder`
+/// (missing or empty), built with React, Node and MongoDB. `examples` are the addresses of the
+/// posts each post type's template is made from. A folder that already holds a project is
+/// attached instead: it keeps its settings, and its WordPress folder and examples are updated.
+/// Returns the project and whether it was attached.
+pub fn new_wordpress_project(
+    settings: &Settings,
+    wp_root: &Path,
+    url: &str,
+    examples: &[String],
+    folder: &Path,
+    request: &str,
+    builder: Option<&str>,
+) -> Result<(Workspace, bool), ToolError> {
+    let target = TargetRef::parse(url.trim());
+    if !matches!(target, TargetRef::Website { .. }) {
+        return Err(ToolError::invalid(format!("{url:?} isn't a web address."))
+            .with_remediation("Enter the address the WordPress site runs at, like http://localhost:8080."));
+    }
+    if !wp_root.is_absolute() || !folder.is_absolute() {
+        return Err(ToolError::invalid("The WordPress folder and the project folder must be absolute paths."));
+    }
+    let request = if request.trim().is_empty() { WORDPRESS_REQUEST } else { request.trim() };
+    let source = build_wp_engine::workspace::WordPressSource {
+        root: wp_root.display().to_string(),
+        examples: examples.iter().map(|e| e.trim().to_string()).filter(|e| !e.is_empty()).collect(),
+    };
+    let attached = has_project(folder);
+    let mut ws = if attached { Workspace::open(folder)? } else { Workspace::create_at(folder, &suggest_name(request, &target), request, target, None)? };
+    if !attached {
+        ws.manifest.stack = kinds::WordPressKind::STACK.to_string();
+    }
+    ws.manifest.wordpress = Some(source);
+    ws.save()?;
+    apply_new_project_fields(&mut ws, attached, None, settings.assets.budget(), false, builder)?;
+    Ok((ws, attached))
+}

@@ -75,9 +75,9 @@ pub fn doctor(host: &Host, req: &DoctorRequest) -> DoctorReport {
     match &cli {
         Some(p) if p.is_file() => checks.push(Check::new("binary", CheckStatus::Ok, format!("build-wp-cli is at {}", p.display()))),
         Some(p) => checks.push(Check::new("binary", CheckStatus::Fail, format!("{} does not exist.", p.display())).fix("Reinstall Build WP.")),
-        None => checks.push(
-            Check::new("binary", CheckStatus::Fail, "build-wp-cli was not found.").fix("Install Build WP; the CLI ships next to the desktop app."),
-        ),
+        None => {
+            checks.push(Check::new("binary", CheckStatus::Fail, "build-wp-cli was not found.").fix("Install Build WP; the CLI ships next to the desktop app."))
+        }
     }
     let on_path = build_wp_platform::which_all("build-wp-cli");
     if on_path.len() > 1 {

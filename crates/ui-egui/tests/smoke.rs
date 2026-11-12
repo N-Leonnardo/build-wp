@@ -12,6 +12,12 @@ fn harness(make: impl FnOnce() -> CraftApp + 'static) -> Harness<'static, CraftA
     harness_sized(egui::vec2(1280.0, 820.0), make)
 }
 
+/// Make on "Make my own version" rather than the WordPress form (the first door).
+fn general(mut a: CraftApp) -> CraftApp {
+    a.state.make.general = true;
+    a
+}
+
 fn harness_sized(size: egui::Vec2, make: impl FnOnce() -> CraftApp + 'static) -> Harness<'static, CraftApp> {
     Harness::builder().with_size(size).with_max_steps(32).build_eframe(move |cc| {
         CraftApp::setup_context(&cc.egui_ctx);
@@ -126,6 +132,7 @@ fn a_game_is_built_with_its_engine_and_a_missing_engine_is_got_first() {
     let mut h = harness_sized(egui::vec2(1280.0, 1120.0), move || {
         let mut a = demo::app(demo::engine(Mode::Beginner, true));
         demo::fill_projects(&mut a);
+        a.state.make.general = true;
         a.state.make.target = TargetRef::Local { path: game };
         a.state.make.game = true;
         a.state.make.request = "Recreate this game".into();
@@ -166,6 +173,7 @@ fn turning_on_generated_assets_without_a_fal_key_asks_for_one() {
     let mut h = harness_sized(egui::vec2(1280.0, 1000.0), move || {
         let mut a = demo::app(demo::engine(Mode::Beginner, true));
         demo::fill_projects(&mut a);
+        a.state.make.general = true;
         a.state.make.target = TargetRef::Local { path: game };
         a.state.make.game = true;
         a.state.make.request = "Recreate this game".into();
@@ -217,6 +225,7 @@ fn deep_mode_without_ghidra_asks_to_get_it_before_using_it() {
         demo::fill_projects(&mut a);
         // An empty engine store: no Ghidra here.
         a.settings.engines.store_dir = Some(store);
+        a.state.make.general = true;
         a.state.make.target = TargetRef::Local { path: game };
         a.state.make.game = true;
         a.state.make.request = "Recreate this game".into();
@@ -585,7 +594,7 @@ fn pictures_of_the_original_go_with_the_draft_then_into_the_project() {
     let notes = d.path().join("notes.txt");
     std::fs::write(&notes, "x").unwrap();
 
-    let mut h = harness(|| demo::app(demo::engine(Mode::Beginner, true)));
+    let mut h = harness(|| general(demo::app(demo::engine(Mode::Beginner, true))));
     h.run_steps(3);
     // "Nothing — start fresh" is picked: the request box offers pictures (not for websites).
     h.get_by_label("Add pictures of the original (optional: screenshots help it look right)");
@@ -888,7 +897,7 @@ fn a_long_answer_scrolls_with_the_conversation_and_comes_back_after_a_restart() 
 
 #[test]
 fn website_choice_stays_picked_while_the_address_is_empty() {
-    let mut h = harness(|| demo::app(demo::engine(Mode::Beginner, true)));
+    let mut h = harness(|| general(demo::app(demo::engine(Mode::Beginner, true))));
     h.run_steps(3);
     h.get_by_label("A website").click();
     // Several frames: the field used to vanish on the frame after the click.
@@ -2158,6 +2167,20 @@ fn the_front_door_makes_something_or_just_looks_inside() {
     use build_wp_ui_egui::state::Modal;
     let mut h = harness(|| demo::app(demo::engine(Mode::Beginner, true)));
     h.run_steps(3);
+    // Rebuilding a WordPress site is the first door. It reads the site's files, so Clean room
+    // asks for Deep mode first.
+    h.get_by_label("Rebuild your WordPress site");
+    h.get_by_label("Rebuilding WordPress needs Deep mode");
+    h.get_by_label("Turn on Deep mode").click();
+    h.run_steps(3);
+    assert!(h.state().settings.deep_mode);
+    assert_eq!(h.state().state.modal, None, "no Ghidra offer: WordPress doesn't need it");
+    h.get_by_label("Where is the WordPress site?");
+    h.get_by_label("Which post shows how posts look?");
+    h.state_mut().set_deep(false);
+    h.run_steps(2);
+    h.get_by_label("Make my own version").click();
+    h.run_steps(3);
     h.get_by_label("What do you want to make?");
     h.get_by_label("Just look inside").click();
     h.run_steps(3);
@@ -2191,7 +2214,7 @@ fn the_front_door_makes_something_or_just_looks_inside() {
 
 #[test]
 fn new_project_does_not_shift_when_its_scrollbar_is_not_needed() {
-    let mut h = harness_sized(egui::vec2(1000.0, 700.0), || demo::app(demo::engine(Mode::Beginner, true)));
+    let mut h = harness_sized(egui::vec2(1000.0, 700.0), || general(demo::app(demo::engine(Mode::Beginner, true))));
     h.run_steps(3);
     let make_left = h.get_by_label("What do you want to make?").rect().left();
     assert!(
@@ -2410,6 +2433,53 @@ fn saves_a_picture_from_a_unity_bundle() {
 }
 
 #[test]
+fn a_wordpress_site_is_rebuilt_from_its_folder_address_and_example_posts() {
+    use build_wp_ai::rebuild::{StandIns, WordPressKind};
+    use build_wp_engine::workspace::{TargetRef, Workspace};
+    let d = tempfile::tempdir().unwrap();
+    let site = d.path().join("sites").join("shop");
+    std::fs::create_dir_all(site.join("wp-content/themes")).unwrap();
+    std::fs::write(site.join("wp-config.php"), "<?php define('DB_NAME', 'shop');").unwrap();
+    let runs = StandIns::new();
+    let (dir, r) = (d.path().join("projects"), runs.clone());
+    let mut h = harness(move || stand_in_app(dir, &r));
+    h.run_steps(2);
+    h.get_by_label("Rebuild your WordPress site");
+    // It reads the site's files: Clean room asks for Deep mode first.
+    h.get_by_label("Turn on Deep mode");
+    demo::deep(h.state_mut());
+    h.run_steps(2);
+    {
+        let a = h.state_mut();
+        a.wp.root = Some(site.clone());
+        a.wp.url = "localhost:8089".into();
+        a.wp.example_input = "/news/hello/".into();
+    }
+    h.run_steps(2);
+    h.get_by_label("Add").click();
+    h.run_steps(3);
+    assert_eq!(h.state().wp.examples, ["http://localhost:8089/news/hello/"], "a path on the site becomes its address");
+    {
+        let a = h.state_mut();
+        (a.wp.user, a.wp.password) = ("admin".into(), "abcd efgh ijkl".into());
+    }
+    h.state_mut().start_wordpress();
+    assert!(h.state().wp.password.is_empty(), "the password leaves the form straight away");
+    assert!(wait(&mut h, |a| a.creating.is_none() && a.workspace.is_some()), "made on a worker");
+    let output = d.path().join("sites/build-wp/output/localhost-8089");
+    let ws = Workspace::open(&output).expect("the project is beside the WordPress folder");
+    assert_eq!(ws.manifest.stack, WordPressKind::STACK);
+    assert_eq!(ws.manifest.target, TargetRef::Website { url: "http://localhost:8089/".into() });
+    let wp = ws.manifest.wordpress.clone().expect("the WordPress source is saved");
+    assert_eq!((wp.root, wp.examples), (site.display().to_string(), vec!["http://localhost:8089/news/hello/".to_string()]));
+    assert_eq!(runs.started().len(), 1, "its build started");
+    let a = h.state();
+    assert_eq!(a.hub.secret("wp:http://localhost:8089").as_deref(), Some("admin\nabcd efgh ijkl"), "the login is kept for the site");
+    let login = a.engine.session().ext.get::<build_wp_wordpress::credentials::WpCredentials>().expect("the run's tools get the login");
+    assert_eq!(login.user, "admin");
+}
+
+#[test]
 fn a_new_project_can_start_in_a_folder_that_already_has_the_persons_files() {
     use build_wp_ai::rebuild::StandIns;
     use build_wp_engine::workspace::{ExistingFiles, Workspace};
@@ -2420,6 +2490,7 @@ fn a_new_project_can_start_in_a_folder_that_already_has_the_persons_files() {
     let (dir, r) = (d.path().to_path_buf(), runs.clone());
     let mut h = harness(move || stand_in_app(dir, &r));
     h.run_steps(2);
+    h.state_mut().state.make.general = true;
     h.state_mut().state.make.request = "Add a contact form".into();
     build_wp_ui_egui::folders::picked(h.state_mut(), mine.path().to_path_buf());
     h.run_steps(3);
@@ -2679,6 +2750,7 @@ fn make_says_who_builds_and_a_picked_builder_stays_with_the_project() {
         // Claude Code is set up, and so is an API key.
         let cfg = |name: &str, kind, model: &str| BackendConfig { name: name.into(), kind, model: model.into(), base_url: None, ssh_host: None, enabled: true };
         a.backends = vec![cfg("Claude", BackendKind::Anthropic, "claude-opus-5-5"), cfg("Claude Code", BackendKind::AgentCli, "claude-code")];
+        a.state.make.general = true;
         a
     });
     h.run_steps(3);
@@ -2714,6 +2786,7 @@ fn a_turned_off_make_choice_says_who_builds_instead() {
             enabled: false,
         });
         a.state.make.ai = Some("Off".into());
+        a.state.make.general = true;
         a
     });
     h.run_steps(3);
@@ -2761,6 +2834,7 @@ fn with_nothing_to_build_with_start_offers_what_was_found_instead_of_a_dead_end(
         let mut a = demo::app(demo::engine(Mode::Beginner, true));
         a.backends.clear();
         a.detected = Some(Vec::new());
+        a.state.make.general = true;
         a
     });
     h.run_steps(3);
@@ -2980,6 +3054,7 @@ fn start_is_in_view_at_a_common_window_height() {
     for app_target in [false, true] {
         let mut h = harness_sized(egui::vec2(1280.0, 900.0), move || {
             let mut a = demo::app(demo::engine(Mode::Beginner, true));
+            a.state.make.general = true;
             if app_target {
                 // An app to recreate adds the Clean room / Deep choice.
                 a.state.make.target = TargetRef::Local { path: std::path::PathBuf::from("/samples/calculator") };
@@ -3325,6 +3400,7 @@ fn a_very_long_app_file_name_keeps_start_inside_the_window() {
         demo::fill_projects(&mut a);
         a.state.make.target = TargetRef::Local { path };
         a.state.make.game = false;
+        a.state.make.general = true;
         a
     });
     h.run_steps(4);

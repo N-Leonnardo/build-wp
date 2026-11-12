@@ -163,9 +163,7 @@ fn open_project(project: &Path) -> Result<Workspace, ToolError> {
 /// The Godot a Godot project opens in.
 pub(crate) fn godot(ctx: &Ctx<'_>) -> Option<PathBuf> {
     let store = ctx.session.settings.engine_store_dir();
-    build_wp_engines::game::inventory(&build_wp_engines::game::Places::here(store))
-        .best(build_wp_engines::game::Builder::Godot)
-        .map(|i| i.program.clone())
+    build_wp_engines::game::inventory(&build_wp_engines::game::Places::here(store)).best(build_wp_engines::game::Builder::Godot).map(|i| i.program.clone())
 }
 
 /// This session's run list (made on first use).

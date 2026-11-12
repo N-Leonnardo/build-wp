@@ -12,6 +12,7 @@ pub mod runs;
 pub mod screenshot;
 pub mod self_test;
 pub mod website;
+pub mod wordpress;
 
 pub use app::{AppKind, RUNS_BRIEF};
 pub use game::{CreditsCheck, GameKind};
@@ -20,6 +21,7 @@ pub use runs::RunsCheck;
 pub use screenshot::ScreenshotCheck;
 pub use self_test::SelfTestCheck;
 pub use website::{WebVisualCheck, WebsiteKind};
+pub use wordpress::WordPressKind;
 
 use super::check::build_check;
 use super::*;
@@ -389,9 +391,9 @@ impl Default for KindRegistry {
 }
 
 impl KindRegistry {
-    /// Website, game and app.
+    /// WordPress, website, game and app.
     pub fn built_in() -> KindRegistry {
-        KindRegistry { kinds: vec![Arc::new(WebsiteKind), Arc::new(GameKind), Arc::new(AppKind)] }
+        KindRegistry { kinds: vec![Arc::new(WordPressKind), Arc::new(WebsiteKind), Arc::new(GameKind), Arc::new(AppKind)] }
     }
 
     /// Add a kind, or replace the one with the same id.

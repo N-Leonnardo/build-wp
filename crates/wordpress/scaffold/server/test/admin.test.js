@@ -156,6 +156,19 @@ describe('admin portal', () => {
     const shown = (await request(app).get(`/api/content/${postId}/comments`)).body.comments;
     assert.equal(shown.length, 1);
     assert.ok(shown[0].content.includes('&lt;b&gt;'), 'visitor text is escaped');
+    // Spam leaves the site; the pending list is what's left to moderate.
+    const spam = await visitor.post('/api/comments', { post: postId, authorName: 'Bot', authorEmail: 'bot@example.com', content: 'Buy now' });
+    assert.equal((await admin.get('/api/admin/comments?status=pending')).body.items.length, 1);
+    assert.equal((await admin.put(`/api/admin/comments/${spam.body.id}`, { status: 'spam' })).status, 200);
+    assert.equal((await admin.get('/api/admin/comments?status=pending')).body.items.length, 0);
+    assert.equal((await admin.get('/api/admin/comments?status=spam')).body.items.length, 1);
+    assert.equal((await admin.del(`/api/admin/comments/${spam.body.id}`)).status, 200);
+    assert.equal((await admin.get('/api/admin/comments?status=spam')).body.items.length, 0);
+    // With moderation off, comments show at once.
+    await admin.put('/api/admin/settings', { commentModeration: false });
+    const direct = await visitor.post('/api/comments', { post: postId, authorName: 'Vi', authorEmail: 'vi@example.com', content: 'Second thought' });
+    assert.equal(direct.body.status, 'approved');
+    await admin.put('/api/admin/settings', { commentModeration: true });
   });
 
   test('forms validate, store and export submissions', async () => {

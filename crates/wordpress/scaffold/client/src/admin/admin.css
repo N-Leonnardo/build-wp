@@ -139,6 +139,19 @@ button:disabled {
   margin-bottom: 8px;
 }
 
+.adm-count {
+  display: inline-block;
+  min-width: 18px;
+  padding: 0 6px;
+  margin-left: 4px;
+  border-radius: 9px;
+  background: #d63638;
+  color: #fff;
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+}
+
 .adm-me {
   margin-top: auto;
   padding: 12px 16px;

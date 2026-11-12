@@ -8,7 +8,8 @@ pub fn site_dir(app: &Path) -> Option<PathBuf> {
     if uses_electron(app) || crate::toolchains::found_in(app).and_then(|t| t.launch(app)).is_some() {
         return None;
     }
-    for d in ["dist", "build", "out"] {
+    // A site with its own client folder (a WordPress rebuild: client/, server/) builds into client/dist.
+    for d in ["dist", "build", "out", "client/dist"] {
         let p = app.join(d);
         if p.join("index.html").is_file() {
             return Some(p);

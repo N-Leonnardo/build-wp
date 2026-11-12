@@ -43,6 +43,7 @@ pub mod theme;
 pub mod titlebar;
 pub mod usage;
 pub mod widgets;
+pub mod wordpress;
 pub mod workbench;
 
 use build_wp_ai::{AgentEvent, AiHub, BackendConfig, Conversation, Detected};
@@ -281,6 +282,13 @@ pub enum Done {
     },
     /// Pictures of the original were copied into the open project (how many were).
     PicturesAdded(Result<usize, String>),
+    /// WordPress folders found near the app (the WordPress form).
+    WpFound(Vec<PathBuf>),
+    /// A folder picked as the WordPress site was checked: its root, or why it isn't one.
+    WpRoot {
+        path: PathBuf,
+        result: Result<PathBuf, String>,
+    },
     /// The open project's files were read for the Project screen.
     Facts(project::Facts),
     /// A screenshot thumbnail was decoded (`None` when it couldn't be).
@@ -336,6 +344,10 @@ pub enum Pick {
     SavePicture,
     /// The program an agent app runs ([`CraftApp::picking_program_for`] says which).
     AgentProgram,
+    /// The WordPress site's folder.
+    WpRoot,
+    /// Where a WordPress rebuild goes.
+    WpOutput,
 }
 
 /// One open target, as the UI shows it.
@@ -568,6 +580,8 @@ pub struct CraftApp {
     saving: Option<u64>,
     /// A new project being made (Start waits for it).
     pub creating: Option<u64>,
+    /// The WordPress form on the front door (its password is never saved with the UI state).
+    pub wp: wordpress::WpForm,
     /// Tools the UI started that wait for the person's consent, by the id on their card.
     pending_consent: std::collections::HashMap<u64, (String, Value, Route)>,
     next_consent: u64,
@@ -661,6 +675,7 @@ impl CraftApp {
             save_due: None,
             saving: None,
             creating: None,
+            wp: wordpress::WpForm::default(),
             chat_jobs: Vec::new(),
             asking: Default::default(),
             pausing: Default::default(),
@@ -1168,6 +1183,8 @@ impl CraftApp {
                 Pick::GameFolder => pollster::block_on(d.set_title(tr("Pick the game's folder")).pick_folder()),
                 Pick::SavePicture => pollster::block_on(d.set_title(tr("Save the picture")).add_filter("PNG", &["png"]).set_file_name(&suggested).save_file()),
                 Pick::AgentProgram => pollster::block_on(d.set_title(tr("Where is the program?")).pick_file()),
+                Pick::WpRoot => pollster::block_on(d.set_title(tr("Pick the WordPress site's folder")).pick_folder()),
+                Pick::WpOutput => pollster::block_on(d.set_title(tr("Where should the rebuilt site go?")).pick_folder()),
                 Pick::Pictures | Pick::Attach => None,
             };
             Ok(Done::Picked { pick, path: handle.map(|h| h.path().to_path_buf()) })
@@ -1751,12 +1768,26 @@ impl CraftApp {
                             if let Some(name) = self.picking_program_for.take() {
                                 self.set_agent_program(&name, Some(path.display().to_string()));
                             }
-                        } // Several files: these come back as Done::Pictures / Done::ToAttach.
+                        }
+                        Pick::WpRoot => self.pick_wordpress(path),
+                        Pick::WpOutput => self.wp.output = Some(path),
+                        // Several files: these come back as Done::Pictures / Done::ToAttach.
                         Pick::Pictures | Pick::Attach => {}
                     }
                 }
             }
             Done::Pictures(files) => self.add_pictures(files),
+            Done::WpFound(found) => {
+                self.wp.looking = false;
+                // One site found is the one, unless the person picked a folder meanwhile.
+                if let [only] = found.as_slice()
+                    && self.wp.root.is_none()
+                {
+                    self.wp.root = Some(only.clone());
+                }
+                self.wp.found = Some(found);
+            }
+            Done::WpRoot { path, result } => self.wordpress_checked(path, result),
             Done::ToAttach(files) => self.attach(files),
             Done::Pasted { project, files, refused } => self.pasted(project, files, refused),
             Done::PicturesChecked { files, refused, target } => self.pictures_checked(files, refused, target),
@@ -2094,13 +2125,7 @@ pub fn app_icon(size: f32) -> egui::Image<'static> {
 /// Run an action; a panic is logged and swallowed so one bad action never takes the app down.
 /// The configured backends and the ones chosen to build and to extract (read off the UI thread).
 pub(crate) fn backends(hub: &AiHub) -> Done {
-    Done::Backends(
-        hub.backends(),
-        hub.chosen(build_wp_ai::Role::Builder),
-        hub.chosen(build_wp_ai::Role::Extractor),
-        hub.options(),
-        hub.replaced_programs(),
-    )
+    Done::Backends(hub.backends(), hub.chosen(build_wp_ai::Role::Builder), hub.chosen(build_wp_ai::Role::Extractor), hub.options(), hub.replaced_programs())
 }
 
 impl CraftApp {

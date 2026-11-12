@@ -28,7 +28,14 @@ export function errorHandler(err, _req, res, _next) {
   }
   const status = Number(err?.status) >= 400 && Number(err?.status) < 600 ? Number(err.status) : 500;
   if (status >= 500) console.error(err);
-  res.status(status).json({ error: status >= 500 && config.production ? 'Something went wrong.' : err?.message ?? 'Error', details: err?.details });
+  // Only our own messages, and those meant for the caller, are shown: a missing upload's file
+  // system error names a server path.
+  let message;
+  if (err instanceof HttpError) message = err.message;
+  else if (status === 404) message = 'Not found';
+  else if (status >= 500) message = config.production ? 'Something went wrong.' : err?.message ?? 'Error';
+  else message = err?.expose && !err?.code ? err.message : 'The request was refused.';
+  res.status(status).json({ error: message, details: err instanceof HttpError ? err.details : undefined });
 }
 
 /// Wrap an async route so its rejection reaches the error handler (Express 5 does this too).

@@ -625,9 +625,9 @@ fn bundle_range(
                         "a Unity bundle's data",
                     ));
                 }
-                let at = cstart.checked_add(from).ok_or_else(|| {
-                    format_err(build_wp_formats::FormatError::Malformed("stored block offset overflow".into()), "a Unity bundle's data")
-                })?;
+                let at = cstart
+                    .checked_add(from)
+                    .ok_or_else(|| format_err(build_wp_formats::FormatError::Malformed("stored block offset overflow".into()), "a Unity bundle's data"))?;
                 out.extend_from_slice(&read_at(file, path, at, to - from)?);
             } else {
                 if cache.as_ref().is_none_or(|(at, _)| *at != i) {

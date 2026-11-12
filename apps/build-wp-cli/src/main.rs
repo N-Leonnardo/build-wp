@@ -10,10 +10,10 @@ mod rebuild_cmd;
 mod setup_cmd;
 mod tool_args;
 
-use clap::{Parser, Subcommand};
 use build_wp_engine::project::{Project, Purpose};
 use build_wp_engine::{CallOptions, Caller, CancelToken, Consent, Engine, Requires, Session, Settings, ToolOutput};
 use build_wp_evidence::ToolError;
+use clap::{Parser, Subcommand};
 use output::Format;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};

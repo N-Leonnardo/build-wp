@@ -767,10 +767,7 @@ mod tests {
         call(&engine, "core_brief_write", json!({"question":"Keep this"})).unwrap();
         let rendered = std::fs::read(path.with_file_name("brief.md")).unwrap();
         std::fs::write(&path, b"not-json").unwrap();
-        assert_eq!(
-            call(&engine, "core_brief_write", json!({"question":"Do not replace"})).unwrap_err().code,
-            build_wp_evidence::ErrorCode::GarbledOutput
-        );
+        assert_eq!(call(&engine, "core_brief_write", json!({"question":"Do not replace"})).unwrap_err().code, build_wp_evidence::ErrorCode::GarbledOutput);
         assert_eq!(std::fs::read(&path).unwrap(), b"not-json");
         assert_eq!(std::fs::read(path.with_file_name("brief.md")).unwrap(), rendered);
     }
@@ -924,6 +921,7 @@ mod tests {
         assert!(other.active().is_err());
         std::fs::remove_file(&path).unwrap();
         let mut clean = crate::session::Session::isolated(&directory.path().join("clean"));
+        clean.deep_for_run = Some(false);
         clean.restore_targets(&[context]).unwrap();
         assert_eq!(clean.active().unwrap().target.id, target.id);
         assert!(clean.active().unwrap().target.bytes.is_empty());

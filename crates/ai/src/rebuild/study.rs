@@ -85,7 +85,10 @@ impl Worker {
                         self.step(ws, Step::Study, Status::Inspecting, &format!("Couldn't open its menus and pop-ups at {width} px: {}", e.message))?;
                     }
                 }
-                self.capture_routes(ws, &url, &widths)?;
+                match ws.manifest.wordpress.clone() {
+                    Some(wp) => self.study_wordpress(ws, &url, &wp, &widths)?,
+                    None => self.capture_routes(ws, &url, &widths)?,
+                }
                 if deep {
                     self.how_it_works(ws, &url)?;
                 }
@@ -262,6 +265,91 @@ impl Worker {
         if !kept.is_empty() {
             let json = serde_json::to_vec_pretty(&kept).map_err(|e| ToolError::internal(e.to_string()))?;
             build_wp_engine::project::write_atomic(&capture.join(kinds::website::ROUTES_FILE), &json)?;
+        }
+        Ok(())
+    }
+
+    /// A WordPress site: check its folder, list and map its files, find every page and the example
+    /// posts, export what the examples need, and write the React + Node + MongoDB skeleton into
+    /// app/ (the WordPress tools). Then photograph every page (compared with the build) and each
+    /// example post (the model for its template). A part that fails after the skeleton is said in
+    /// the feed and the study goes on.
+    fn study_wordpress(&mut self, ws: &mut Workspace, url: &str, wp: &build_wp_engine::workspace::WordPressSource, widths: &[u32]) -> Result<(), ToolError> {
+        let app = build_wp_engine::workspace::absolute(&ws.app_dir());
+        std::fs::create_dir_all(&app).map_err(|e| ToolError::io(app.display(), e))?;
+        let output = app.display().to_string();
+        let root = wp.root.clone();
+        self.step(ws, Step::Study, Status::Inspecting, "Checking the WordPress folder…")?;
+        self.call("wp_root_check", json!({"root": root}))?;
+        self.step(ws, Step::Study, Status::Inspecting, "Listing every file of the WordPress site…")?;
+        self.call("wp_inventory_build", json!({"root": root, "output": output}))?;
+        self.step(ws, Step::Study, Status::Inspecting, "Reading what its theme and plugins add…")?;
+        self.call("wp_core_map", json!({"root": root, "output": output}))?;
+        self.step(ws, Step::Study, Status::Inspecting, "Finding every page, and the example posts…")?;
+        let listed = self.call("wp_routes_list", json!({"url": url, "output": output, "example_posts": wp.examples}))?;
+        for w in listed.to_json().pointer("/result/warnings").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
+            self.step(ws, Step::Study, Status::Inspecting, w)?;
+        }
+        self.step(ws, Step::Study, Status::Inspecting, "Copying the example posts, menus and settings…")?;
+        if let Err(e) = self.call("wp_content_export", json!({"url": url, "output": output, "root": root})) {
+            if e.code == ErrorCode::Cancelled {
+                return Err(e);
+            }
+            self.step(ws, Step::Study, Status::Inspecting, &format!("Couldn't copy the content: {}", e.message))?;
+        } else if let Err(e) = self.call("wp_schema_build", json!({"output": output, "root": root})) {
+            self.step(ws, Step::Study, Status::Inspecting, &format!("Couldn't describe the content for the admin portal: {}", e.message))?;
+        }
+        self.step(ws, Step::Study, Status::Inspecting, "Writing the React, Node and MongoDB skeleton…")?;
+        self.call("wp_scaffold_write", json!({"output": output}))?;
+
+        // The pages (compared with the build) and the example posts (models for their templates).
+        let routes = kinds::website::read_json(&app.join(".build-wp").join("routes.json")).unwrap_or(Value::Null);
+        let slug = |path: &str| -> String {
+            let s: String = path.trim_matches('/').chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
+            s.split('-').filter(|p| !p.is_empty()).collect::<Vec<_>>().join("-")
+        };
+        let mut pages = Vec::new();
+        let mut listings = Vec::new();
+        let mut examples = Vec::new();
+        for r in routes.get("routes").and_then(Value::as_array).into_iter().flatten() {
+            let s = |k: &str| r.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
+            let (path, page_url) = (s("path"), s("url"));
+            if path.trim_matches('/').is_empty() || page_url.is_empty() {
+                // The front page is the start page, captured already.
+                continue;
+            }
+            let template = s("template");
+            if kinds::wordpress::is_listing(&template) {
+                listings.push(kinds::website::Route { slug: slug(&path), path: path.clone(), url: page_url.clone() });
+            }
+            let route = kinds::website::Route { slug: slug(&path), path, url: page_url };
+            if s("role") == "example" { examples.push((route, template)) } else { pages.push(route) }
+        }
+        // A page that lists posts is photographed too, but not compared: its posts come from the
+        // database, which the static preview doesn't have.
+        let kept: Vec<_> = self.capture_pages(ws, &pages, widths)?.into_iter().filter(|r| !listings.contains(r)).collect();
+        let capture = ws.capture_dir();
+        if !kept.is_empty() {
+            let json = serde_json::to_vec_pretty(&kept).map_err(|e| ToolError::internal(e.to_string()))?;
+            build_wp_engine::project::write_atomic(&capture.join(kinds::website::ROUTES_FILE), &json)?;
+        }
+        if !examples.is_empty() {
+            let dir = capture.join(kinds::wordpress::EXAMPLES_DIR);
+            std::fs::create_dir_all(&dir).map_err(|e| ToolError::io(dir.display(), e))?;
+            let mut listed = Vec::new();
+            for (i, (r, template)) in examples.iter().enumerate() {
+                self.step(ws, Step::Study, Status::Inspecting, &format!("Photographing the example posts ({} of {}): {}…", i + 1, examples.len(), r.path))?;
+                let got = self.call("web_site_open", json!({"url": r.url})).and_then(|_| {
+                    self.call("web_site_capture", json!({"output_directory": dir.join(&r.slug).display().to_string(), "include_html": false, "widths": widths}))
+                });
+                match got {
+                    Ok(_) => listed.push(json!({"url": r.url, "path": r.path, "slug": r.slug, "template": template})),
+                    Err(e) if e.code == ErrorCode::Cancelled => return Err(e),
+                    Err(e) => self.step(ws, Step::Study, Status::Inspecting, &format!("Couldn't photograph {}: {}", r.path, e.message))?,
+                }
+            }
+            let json = serde_json::to_vec_pretty(&listed).map_err(|e| ToolError::internal(e.to_string()))?;
+            build_wp_engine::project::write_atomic(&dir.join("examples.json"), &json)?;
         }
         Ok(())
     }

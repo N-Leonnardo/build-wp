@@ -852,6 +852,16 @@ impl AiHub {
         self.keys.delete(&keys::asset_key_name(provider))
     }
 
+    /// Keep a secret that isn't an AI's key (a site's login) under `name`, keychain first.
+    pub fn set_secret(&self, name: &str, secret: &str) -> Result<&'static str, ToolError> {
+        self.keys.set(name, secret)
+    }
+
+    /// A secret kept with [`AiHub::set_secret`]. The keychain can be slow: not on the UI thread.
+    pub fn secret(&self, name: &str) -> Option<String> {
+        self.keys.get(name)
+    }
+
     /// See [`keys::refresh_loaded`]: for callers that don't hold the session. It can wait for a
     /// running tool, so never call it from the UI thread or a tool.
     pub fn refresh_loaded_asset_keys(&self) {
