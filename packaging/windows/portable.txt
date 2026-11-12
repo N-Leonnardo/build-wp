@@ -1,0 +1,7 @@
+Build WP portable mode
+
+While this file sits next to build-wp.exe, Build WP keeps its settings, logs, projects
+index and engine store in the BuildWpData folder beside it, and writes nothing to %APPDATA%.
+Copy the whole folder to move Build WP with its settings.
+
+Delete this file to use the normal per-user settings folder (%APPDATA%\build-wp) instead.

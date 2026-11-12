@@ -1,0 +1,27 @@
+[package]
+name = "build-wp-setup"
+description = "Connect Build WP to coding-agent apps: detect, plan, merge, back up, roll back, doctor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+build-wp-evidence = { workspace = true }
+build-wp-engine = { workspace = true }
+build-wp-engines = { workspace = true }
+build-wp-formats = { workspace = true }
+build-wp-platform = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+log = { workspace = true }
+schemars = { workspace = true }
+toml = { workspace = true }
+toml_edit = "0.25"
+yaml-rust2 = "0.10"
+
+[dev-dependencies]
+tempfile = "3"

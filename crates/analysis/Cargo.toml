@@ -1,0 +1,21 @@
+[package]
+name = "build-wp-analysis"
+description = "Analyzers that turn parsed targets into evidence for Build WP"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+build-wp-evidence = { workspace = true }
+build-wp-formats = { workspace = true }
+build-wp-disasm = { workspace = true }
+build-wp-js = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+build-wp-testkit = { workspace = true }
