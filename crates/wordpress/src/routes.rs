@@ -191,6 +191,12 @@ fn candidates(client: &Client, max_urls: usize, cancel: &dyn Fn() -> bool) -> (C
             }
             let Some(base) = t.get("rest_base").and_then(Value::as_str) else { continue };
             let ns = t.get("rest_namespace").and_then(Value::as_str).unwrap_or("wp/v2");
+            // A type's archive isn't in WordPress's sitemaps.
+            match t.get("has_archive") {
+                Some(Value::String(a)) if !a.is_empty() => add(&site.at(&format!("/{}/", a.trim_matches('/'))), "probe", &mut out),
+                Some(Value::Bool(true)) => add(&site.at(&format!("/{slug}/")), "probe", &mut out),
+                _ => {}
+            }
             let route = format!("{ns}/{base}");
             if let Ok(items) = client.collect(&route, &[("_fields", "link".into())], max_urls, cancel) {
                 for link in items.iter().filter_map(|i| i.get("link").and_then(Value::as_str)) {

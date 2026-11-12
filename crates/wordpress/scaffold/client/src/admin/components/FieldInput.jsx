@@ -17,10 +17,10 @@ export default function FieldInput({ field, value, onChange }) {
       );
     case 'richtext':
       return (
-        <label>
-          {label}
+        <div className="adm-field">
+          <span>{label}</span>
           <RichText value={value ?? ''} onChange={onChange} compact />
-        </label>
+        </div>
       );
     case 'number':
       return (

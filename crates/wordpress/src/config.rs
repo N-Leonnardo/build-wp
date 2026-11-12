@@ -128,9 +128,28 @@ impl WpConfig {
         json!({"constants": m, "table_prefix": self.table_prefix})
     }
 
-    /// Every secret value long enough to search for (outputs are checked for none of them).
+    /// Every secret value long enough to search for (outputs are checked for none of them). A
+    /// value written as code (`getenv_docker('WORDPRESS_AUTH_KEY', 'a1b2…')`) gives the long
+    /// string literals inside it that aren't environment variable names.
     pub fn secret_values(&self) -> Vec<String> {
-        self.constants.iter().filter(|(k, v)| is_secret(k) && v.chars().count() >= 6 && !looks_like_code(v)).map(|(_, v)| v.clone()).collect()
+        let mut out = Vec::new();
+        for v in self.constants.iter().filter(|(k, _)| is_secret(k)).map(|(_, v)| v) {
+            if !looks_like_code(v) {
+                if v.chars().count() >= 6 {
+                    out.push(v.clone());
+                }
+                continue;
+            }
+            let literals = pattern!(r#"'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)""#);
+            for c in literals.into_iter().flat_map(|re| re.captures_iter(v)) {
+                let Some(lit) = c.get(1).or_else(|| c.get(2)).map(|m| m.as_str()) else { continue };
+                let env_name = lit.chars().all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit() || ch == '_');
+                if lit.chars().count() >= 16 && !env_name {
+                    out.push(lit.to_string());
+                }
+            }
+        }
+        out
     }
 
     /// The database login, when wp-config.php gives one as plain strings.
@@ -210,5 +229,17 @@ $table_prefix = 'wpx_';
     fn a_hostile_prefix_is_never_used_in_sql() {
         let c = WpConfig::parse("<?php $table_prefix = 'wp_; DROP TABLE x; --';");
         assert_eq!(c.safe_prefix(), None);
+    }
+
+    #[test]
+    fn secrets_written_as_code_are_still_found() {
+        // The official Docker image's wp-config.php.
+        let c = WpConfig::parse(
+            "<?php\ndefine( 'AUTH_KEY', getenv_docker('WORDPRESS_AUTH_KEY', 'a1b2c3d4e5f6a7b8c9d0e1f2') );\ndefine( 'DB_PASSWORD', getenv_docker('WORDPRESS_DB_PASSWORD', 'example password') );\n",
+        );
+        let s = c.secret_values();
+        assert!(s.contains(&"a1b2c3d4e5f6a7b8c9d0e1f2".to_string()), "{s:?}");
+        assert!(!s.iter().any(|v| v.starts_with("WORDPRESS_")), "environment variable names aren't secrets");
+        assert!(c.db().is_none(), "a login written as code isn't used");
     }
 }

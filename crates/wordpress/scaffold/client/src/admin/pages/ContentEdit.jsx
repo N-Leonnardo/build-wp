@@ -86,10 +86,10 @@ export default function ContentEdit() {
         </label>
         {supports.has('editor') && <RichText value={doc.content} onChange={(content) => set({ content })} />}
         {supports.has('excerpt') && (
-          <label>
-            Excerpt
+          <div className="adm-field">
+            <span>Excerpt</span>
             <RichText value={doc.excerpt} onChange={(excerpt) => set({ excerpt })} compact />
-          </label>
+          </div>
         )}
         {[...(info.fields ?? []), ...templateFields].length > 0 && (
           <fieldset className="adm-fields">

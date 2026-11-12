@@ -97,6 +97,9 @@ pub fn acf_groups(root: &Path) -> Vec<(String, String, Vec<Value>)> {
     out
 }
 
+/// Meta WordPress itself registers on every post (not the site's own fields).
+const CORE_META: &[&str] = &["footnotes"];
+
 /// A field guessed from a value seen on items (REST `acf` / `meta`, or the database's meta).
 fn guess_field(name: &str, v: &Value) -> Value {
     let kind = match v {
@@ -195,14 +198,19 @@ pub fn build(content: &Path, routes: Option<&Routes>, root: Option<&Path>) -> Re
             for i in items.iter().take(50) {
                 for source in ["acf", "meta"] {
                     for (k, v) in i.get(source).and_then(Value::as_object).into_iter().flatten() {
-                        if !k.starts_with('_') && !v.is_null() && !fields.contains_key(k) && !(v.is_array() && v.as_array().is_some_and(Vec::is_empty)) {
+                        if !k.starts_with('_')
+                            && !CORE_META.contains(&k.as_str())
+                            && !v.is_null()
+                            && !fields.contains_key(k)
+                            && !(v.is_array() && v.as_array().is_some_and(Vec::is_empty))
+                        {
                             fields.insert(k.clone(), guess_field(k, v));
                         }
                     }
                 }
                 let id = i.get("id").map(|v| v.to_string()).unwrap_or_default();
                 for (k, v) in postmeta.get(&id).and_then(Value::as_object).into_iter().flatten() {
-                    if !k.starts_with('_') && !fields.contains_key(k) {
+                    if !k.starts_with('_') && !CORE_META.contains(&k.as_str()) && !fields.contains_key(k) {
                         fields.insert(k.clone(), guess_field(k, v));
                     }
                 }
@@ -336,8 +344,8 @@ pub fn build(content: &Path, routes: Option<&Routes>, root: Option<&Path>) -> Re
             "postsPerPage": text(&settings, "/posts_per_page").or_else(|| text(&options, "/posts_per_page")).and_then(|s| s.parse::<u32>().ok()).unwrap_or(10),
             "categoryBase": text(&options, "/category_base").filter(|s| !s.is_empty()).unwrap_or_else(|| "category".into()),
             "tagBase": text(&options, "/tag_base").filter(|s| !s.is_empty()).unwrap_or_else(|| "tag".into()),
-            "logo": text(&site, "/site_logo"),
-            "icon": text(&site, "/site_icon_url"),
+            "logo": text(&site, "/site_logo").filter(|s| !s.is_empty() && s != "0"),
+            "icon": text(&site, "/site_icon_url").filter(|s| !s.is_empty()),
         },
         "types": out_types,
         "taxonomies": out_tax,
