@@ -14,8 +14,14 @@ let mongo;
 let app;
 
 before(async () => {
-  mongo = await MongoMemoryServer.create();
-  await mongoose.connect(mongo.getUri());
+  // A real MongoDB when given (TEST_MONGODB_URI, as CI or Docker does), else one in memory.
+  let uri = process.env.TEST_MONGODB_URI;
+  if (!uri) {
+    mongo = await MongoMemoryServer.create();
+    uri = mongo.getUri();
+  }
+  await mongoose.connect(uri);
+  await mongoose.connection.dropDatabase();
   await Promise.all(mongoose.modelNames().map((n) => mongoose.model(n).syncIndexes()));
   setSchema(null);
   app = createApp();
@@ -26,9 +32,10 @@ after(async () => {
   await mongo?.stop();
 });
 
-/// A browser session: cookies kept, the CSRF token echoed.
+/// A browser session: cookies kept, the CSRF token echoed. (The agent starts on first use, after
+/// the app exists.)
 function browser() {
-  const agent = request.agent(app);
+  let agent = null;
   let csrf = null;
   const remember = (res) => {
     for (const c of [].concat(res.headers['set-cookie'] ?? [])) {
@@ -38,11 +45,21 @@ function browser() {
     return res;
   };
   const send = (method) => (url, body) => {
+    agent ??= request.agent(app);
     let req = agent[method](url);
     if (csrf) req = req.set('X-CSRF-Token', csrf);
     return (body ? req.send(body) : req).then(remember);
   };
-  return { get: send('get'), post: send('post'), put: send('put'), del: send('delete'), raw: agent };
+  return {
+    get: send('get'),
+    post: send('post'),
+    put: send('put'),
+    del: send('delete'),
+    get raw() {
+      agent ??= request.agent(app);
+      return agent;
+    },
+  };
 }
 
 describe('admin portal', () => {
