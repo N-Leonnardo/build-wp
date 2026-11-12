@@ -60,7 +60,7 @@ fn welcome(app: &mut CraftApp, ui: &mut Ui) {
     ui.add_space(20.0);
     ui.label(theme::heading(tr("Build WP"), theme::TITLE));
     ui.add_space(6.0);
-    ui.label(RichText::new(tr("Find out how any software works, then craft your own.")).size(theme::LEAD).color(t.text_dim));
+    ui.label(RichText::new(tr("Rebuild your WordPress site in React, Node and MongoDB.")).size(theme::LEAD).color(t.text_dim));
     ui.add_space(36.0);
     let w = 270.0;
     ui.horizontal(|ui| {
@@ -321,7 +321,7 @@ fn done(app: &mut CraftApp, ui: &mut Ui) {
     ui.add_space(8.0);
     ui.label(
         RichText::new(tr(
-            "Say what you want to make, or drop an app or file on the window to look inside it. Everything runs in Clean room mode unless you switch on Deep.",
+            "Next: start your WordPress site on this computer, pick its folder, type its address and press Start. Deep mode is on, so Build WP can read your site's files.",
         ))
         .size(theme::BODY)
         .color(t.text_dim),

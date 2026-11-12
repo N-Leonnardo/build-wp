@@ -31,7 +31,7 @@ npm run dev               # API on :4000, site on http://localhost:5173, admin o
 
 | Path | What it is |
 | --- | --- |
-| `client/src/site/` | The site: `Resolver.jsx` asks the API what an address is; `templates/` holds one lazily loaded template per WordPress template; `components/` the header, footer, menus, forms, comments |
+| `client/src/site/` | The site: `pages/` has one React page per WordPress page (listed in `pages/index.js`); `templates/` holds the post templates (`templates/site.js`) and the fallbacks, loaded lazily; `Resolver.jsx` shows a page, or asks the API what any other address is; `components/` the header, footer, menus, forms, comments |
 | `client/src/admin/` | The admin portal: every content type, taxonomies, media, comments, form submissions, users, settings |
 | `server/src/lib/resolve.js` | Address → template and content, with WordPress's permalinks and template hierarchy |
 | `server/src/routes/` | The public API and the admin API (sessions, CSRF, roles) |
