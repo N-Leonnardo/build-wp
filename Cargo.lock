@@ -675,6 +675,7 @@ dependencies = [
  "build-wp-platform",
  "build-wp-setup",
  "build-wp-ui-egui",
+ "build-wp-wordpress",
  "eframe",
  "log",
  "rfd",
@@ -728,6 +729,7 @@ dependencies = [
  "build-wp-mcp",
  "build-wp-platform",
  "build-wp-setup",
+ "build-wp-wordpress",
  "clap",
  "ctrlc",
  "log",
@@ -947,6 +949,24 @@ dependencies = [
  "serde_json",
  "sys-locale",
  "tempfile",
+]
+
+[[package]]
+name = "build-wp-wordpress"
+version = "0.6.1"
+dependencies = [
+ "base64 0.22.1",
+ "build-wp-engine",
+ "build-wp-evidence",
+ "build-wp-platform",
+ "log",
+ "rayon",
+ "regex",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "ureq",
 ]
 
 [[package]]

@@ -24,6 +24,7 @@ const LAYERS: &[(&str, u8)] = &[
     ("build-wp-ai", 5),
     ("build-wp-mcp", 5),
     ("build-wp-setup", 5),
+    ("build-wp-wordpress", 5),
     ("build-wp-ui-egui", 6),
 ];
 

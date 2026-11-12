@@ -15,6 +15,7 @@ build-wp-engine = { workspace = true }
 build-wp-platform = { workspace = true }
 build-wp-ai = { workspace = true }
 build-wp-setup = { workspace = true }
+build-wp-wordpress = { workspace = true }
 build-wp-ui-egui = { workspace = true }
 eframe = { workspace = true, features = ["default_fonts", "wgpu", "accesskit", "wayland", "x11", "persistence"] }
 log = { workspace = true }

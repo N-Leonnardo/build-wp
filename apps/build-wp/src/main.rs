@@ -52,6 +52,7 @@ fn main() -> eframe::Result {
     let plugins = build_wp_engine::plugins::install(&mut session);
     let mut layer_tools = build_wp_ai::tools();
     layer_tools.extend(build_wp_setup::tools::specs());
+    layer_tools.extend(build_wp_wordpress::tools());
     let engine = Engine::shared_with(session, layer_tools, plugins);
     let hub = Arc::new(AiHub::new(engine.clone()));
     // Before the window opens, while no session lock is held (#1225).

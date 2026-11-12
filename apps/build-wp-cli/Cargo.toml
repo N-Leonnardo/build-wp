@@ -17,6 +17,7 @@ build-wp-platform = { workspace = true }
 build-wp-mcp = { workspace = true }
 build-wp-ai = { workspace = true }
 build-wp-setup = { workspace = true }
+build-wp-wordpress = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 log = { workspace = true }

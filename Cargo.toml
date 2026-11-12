@@ -21,6 +21,7 @@ build-wp-engine = { path = "crates/engine" }
 build-wp-ai = { path = "crates/ai" }
 build-wp-mcp = { path = "crates/mcp" }
 build-wp-setup = { path = "crates/setup" }
+build-wp-wordpress = { path = "crates/wordpress" }
 build-wp-ui-egui = { path = "crates/ui-egui" }
 build-wp-testkit = { path = "crates/testkit" }
 

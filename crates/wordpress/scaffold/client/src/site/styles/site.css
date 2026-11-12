@@ -1,0 +1,37 @@
+/* The site's styles. Port the original's CSS here (or import its files from ./wordpress/): the
+   stylesheets the pages load are listed in .build-wp/capture, and the body classes and markup are
+   kept so its selectors still match. These defaults only make the skeleton readable. */
+
+.screen-reader-text {
+  border: 0;
+  clip: rect(1px, 1px, 1px, 1px);
+  clip-path: inset(50%);
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  padding: 0;
+  position: absolute;
+  width: 1px;
+  word-wrap: normal;
+}
+
+.skip-link:focus {
+  clip: auto;
+  clip-path: none;
+  height: auto;
+  width: auto;
+  left: 8px;
+  top: 8px;
+  padding: 8px 12px;
+  background: #fff;
+  z-index: 100000;
+}
+
+.bwp-loading {
+  min-height: 50vh;
+}
+
+img {
+  max-width: 100%;
+  height: auto;
+}

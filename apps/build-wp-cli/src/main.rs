@@ -215,6 +215,7 @@ pub fn make_engine(project: Option<&Path>, deep_for_run: Option<bool>) -> Result
     let plugins = build_wp_engine::plugins::install(&mut session);
     let mut layer_tools = build_wp_ai::tools();
     layer_tools.extend(build_wp_setup::tools::specs());
+    layer_tools.extend(build_wp_wordpress::tools());
     Ok(Engine::shared_with(session, layer_tools, plugins))
 }
 

@@ -1,0 +1,27 @@
+[package]
+name = "build-wp-wordpress"
+description = "WordPress study for Build WP: the root and its wp-config, the file ledger, the core map, every route, the content export and the React + Node + MongoDB skeleton"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+build = "build.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+build-wp-evidence = { workspace = true }
+build-wp-engine = { workspace = true }
+build-wp-platform = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+schemars = { workspace = true }
+log = { workspace = true }
+regex = { workspace = true }
+rayon = { workspace = true }
+ureq = "3"
+base64 = "0.22"
+
+[dev-dependencies]
+tempfile = "3"

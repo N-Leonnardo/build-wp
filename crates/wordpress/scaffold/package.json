@@ -1,0 +1,25 @@
+{
+  "name": "__SITE_SLUG__",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Rebuilt from WordPress by Build WP: React, Node and MongoDB.",
+  "workspaces": [
+    "server",
+    "client"
+  ],
+  "scripts": {
+    "dev": "concurrently -k -n server,client -c blue,green \"npm run dev -w server\" \"npm run dev -w client\"",
+    "build": "npm run build -w client",
+    "start": "npm start -w server",
+    "seed": "npm run seed -w server",
+    "create-admin": "npm run create-admin -w server",
+    "test": "npm test -w server",
+    "test:admin": "npm run test:admin -w server"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  },
+  "engines": {
+    "node": ">=20.12"
+  }
+}
