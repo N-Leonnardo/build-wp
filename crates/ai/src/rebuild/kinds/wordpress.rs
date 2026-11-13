@@ -136,7 +136,8 @@ impl TargetKind for WordPressKind {
             "Shared parts: the header, footer and menus are in app/client/src/site/components/ (Layout.jsx, Header.jsx, Footer.jsx, Menu.jsx), the styles \
              in app/client/src/site/styles/. Port the CSS the pages load (their HTML lists the stylesheets; the files are in the WordPress folder under \
              wp-content/themes/ and wp-content/plugins/), and copy the images, fonts and other files the pages use into app/client/public/ at the same \
-             paths (/wp-content/uploads/…, /wp-content/themes/…), so the same addresses work."
+             paths (/wp-content/uploads/…, /wp-content/themes/…), so the same addresses work. Every picture comes from the site's own media library \
+             (wp-content/uploads/ in the WordPress folder) or its theme: never generate, draw or stand in pictures or 3D models."
                 .into(),
         );
         out.push(

@@ -301,8 +301,6 @@ fn ai(app: &mut CraftApp, ui: &mut Ui) {
         app.agent_model_picker = None;
     }
     let t = Tokens::get(ui.ctx());
-    crate::engine_ui::assets_settings(app, ui);
-    ui.add_space(16.0);
     widgets::caption(ui, "Your brains");
     ui.add_space(4.0);
     if app.backends.is_empty() {
@@ -904,31 +902,6 @@ fn builds(app: &mut CraftApp, ui: &mut Ui) {
             ui.label(build_wp_engine::evidence::human_bytes(bytes));
         });
     }
-    widgets::caption(ui, "Generated art (games)");
-    let a = &mut app.settings.assets;
-    row(
-        ui,
-        "Budget for a new project",
-        "What a new game may spend on generated pictures and 3D models before you're asked. Each project keeps its own.",
-        |ui| {
-            changed |= number(ui, &mut a.budget_usd, 0.0..=10_000.0, "$", "");
-        },
-    );
-    let table = build_wp_engines::assets::Catalogue::built_in();
-    row(ui, "Picture model", "What pictures and textures are made with.", |ui| {
-        let current = table.image_model(a.image_model.as_deref()).or_else(|_| table.image_model(None)).map(|m| m.name.clone()).unwrap_or_default();
-        egui::ComboBox::from_id_salt("image-model").icon(widgets::combo_icon).selected_text(current).show_ui(ui, |ui| {
-            for m in table.images() {
-                let price = crate::usage::asset_cost_words(m.cost(build_wp_engines::assets::Shape::Square));
-                let label = format!("{} · {} {}", m.name, price, tr("a picture"));
-                let on = a.image_model.as_deref() == Some(m.id.as_str());
-                if ui.selectable_label(on, label).on_hover_text(&m.licence).clicked() && !on {
-                    a.image_model = Some(m.id.clone());
-                    changed = true;
-                }
-            }
-        });
-    });
     if changed {
         app.settings_changed();
     }

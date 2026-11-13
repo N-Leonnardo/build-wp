@@ -1808,7 +1808,8 @@ fn settings_controls_change_builds_art_and_studying() {
     h.get_by_label("Use as a goal").click();
     h.run_steps(2);
     assert_eq!(h.state().settings.build.picture_good_enough, Some(80.0));
-    h.get_by_label("Budget for a new project");
+    // Pictures and 3D models aren't generated: the site's own media library is used.
+    assert!(h.query_by_label("Budget for a new project").is_none() && h.query_by_label("Picture model").is_none());
     h.get_by_label("Safety").click();
     h.run_steps(2);
     assert!(!h.state().settings.runtime_study);
