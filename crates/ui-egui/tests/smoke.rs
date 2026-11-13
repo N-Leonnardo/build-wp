@@ -18,6 +18,13 @@ fn general(mut a: CraftApp) -> CraftApp {
     a
 }
 
+/// A project made for a WordPress site, as Build WP lists them.
+fn as_site(mut ws: build_wp_engine::workspace::Workspace) -> build_wp_engine::workspace::Workspace {
+    ws.manifest.wordpress = Some(build_wp_engine::workspace::WordPressSource { root: "/sites/demo".into(), examples: Vec::new() });
+    ws.save().unwrap();
+    ws
+}
+
 fn harness_sized(size: egui::Vec2, make: impl FnOnce() -> CraftApp + 'static) -> Harness<'static, CraftApp> {
     Harness::builder().with_size(size).with_max_steps(32).build_eframe(move |cc| {
         CraftApp::setup_context(&cc.egui_ctx);
@@ -38,35 +45,30 @@ fn wait(h: &mut Harness<'static, CraftApp>, done: impl Fn(&CraftApp) -> bool) ->
     false
 }
 
-/// First run goes from the welcome to the AI step, with the window controls there throughout.
+/// First run goes Welcome → AI → Ready, with the window controls there throughout, and opens on
+/// New rebuild.
 #[test]
-fn first_run_walks_through_four_screens() {
+fn first_run_walks_through_three_screens() {
     let mut h = harness(|| demo::app(demo::engine(Mode::Beginner, false)));
     h.run_steps(3);
     // The window controls are there from the first screen (the native frame is off; macOS draws its own).
     if !build_wp_ui_egui::titlebar::NATIVE_FRAME {
         h.get_by_label("Close");
     }
-    h.get_by_label("I'm new to this").click();
+    h.get_by_label("Get started").click();
     h.run_steps(3);
     assert_eq!(h.state().state.first_run, FirstRunStep::Brain);
     assert_eq!(h.state().settings.mode, Mode::Beginner);
     h.get_by_label("No AI for now").click();
     h.run_steps(3);
-    assert_eq!(h.state().state.first_run, FirstRunStep::Purpose);
-    assert!(h.state().state.backend.is_none());
-    // Why we ask is read on the page, not only on hover (#71).
-    h.get_by_label_contains("Saying why helps you keep to it");
-    h.get_by_label("I'm learning how things work").click();
-    h.run_steps(2);
-    h.get_by_label("Continue").click();
-    h.run_steps(3);
     assert_eq!(h.state().state.first_run, FirstRunStep::Done);
+    assert!(h.state().state.backend.is_none());
     h.get_by_label("Let's go").click();
     h.run_steps(4);
     assert!(h.state().settings.first_run_done);
     assert_eq!(h.state().state.screen, Screen::Home);
-    h.get_by_label("Just look inside");
+    h.get_by_label("Rebuild your WordPress site");
+    h.get_by_label("New rebuild");
 }
 
 /// A model server on another computer can be added from the first run's AI step, without
@@ -75,7 +77,7 @@ fn first_run_walks_through_four_screens() {
 fn first_run_ai_step_can_add_a_server_by_its_address() {
     let mut h = harness(|| demo::app(demo::engine(Mode::Beginner, false)));
     h.run_steps(3);
-    h.get_by_label("I'm new to this").click();
+    h.get_by_label("Get started").click();
     h.run_steps(3);
     assert_eq!(h.state().state.first_run, FirstRunStep::Brain);
     let _ = h.get_by_label("Server address");
@@ -94,13 +96,13 @@ fn first_run_shows_messages() {
     let _ = h.get_by_label("Couldn't reach the server");
 }
 
-/// #231: at the smallest window the app allows, Purpose's Continue was below the window with
-/// nothing to scroll; it scrolls into view above the footer and works.
+/// #231: at the smallest window the app allows, the AI step's Continue was below the window
+/// with nothing to scroll; it scrolls into view above the footer and works.
 #[test]
 fn first_run_continue_is_reachable_at_the_smallest_window() {
     let (w, hgt) = (760.0, 520.0);
     let mut h = harness_sized(egui::vec2(w, hgt), || demo::app(demo::engine(Mode::Beginner, false)));
-    h.state_mut().state.first_run = FirstRunStep::Purpose;
+    h.state_mut().state.first_run = FirstRunStep::Brain;
     h.run_steps(3);
     h.get_by_label("Continue").scroll_to_me();
     h.run_steps(3);
@@ -112,15 +114,18 @@ fn first_run_continue_is_reachable_at_the_smallest_window() {
 }
 
 #[test]
-fn simple_title_bar_keeps_only_the_essentials() {
+fn the_title_bar_keeps_only_the_essentials() {
     let mut h = harness(|| demo::app(demo::engine(Mode::Beginner, true)));
     h.run_steps(3);
-    assert!(h.query_by_label("Advanced").is_none(), "the mode switch lives in Settings in Simple mode");
+    for gone in ["Advanced", "Clean room", "Deep"] {
+        assert!(h.query_by_label(gone).is_none(), "{gone}: Build WP has one mode, and reads the site's files");
+    }
     h.get_by_label("Settings");
-    h.get_by_label("Clean room");
+    h.get_by_label("New rebuild");
 }
 
 #[test]
+#[ignore = "Craft Anything's game screens aren't in Build WP's UI"]
 fn a_game_is_built_with_its_engine_and_a_missing_engine_is_got_first() {
     use build_wp_engine::workspace::TargetRef;
     use build_wp_engines::game::{Builder, Found, Installed, Inventory, Made};
@@ -163,6 +168,7 @@ fn fal_key(stored: bool) -> std::collections::BTreeMap<String, bool> {
 }
 
 #[test]
+#[ignore = "Craft Anything's game screens aren't in Build WP's UI"]
 fn turning_on_generated_assets_without_a_fal_key_asks_for_one() {
     use build_wp_engine::workspace::TargetRef;
     use build_wp_engines::game::{Builder, Installed, Inventory};
@@ -212,6 +218,7 @@ fn turning_on_generated_assets_without_a_fal_key_asks_for_one() {
 }
 
 #[test]
+#[ignore = "Craft Anything's game screens aren't in Build WP's UI"]
 fn deep_mode_without_ghidra_asks_to_get_it_before_using_it() {
     use build_wp_engine::workspace::TargetRef;
     use build_wp_engines::game::{Builder, Installed, Inventory};
@@ -264,6 +271,7 @@ fn deep_mode_without_ghidra_asks_to_get_it_before_using_it() {
 /// A game's chosen folder is shown like every chosen folder: cut to fit its row, never widening the
 /// page, with the whole path on hover.
 #[test]
+#[ignore = "Craft Anything's game screens aren't in Build WP's UI"]
 fn a_long_game_folder_stays_inside_the_window() {
     let folder = format!("D:/Games/{}/Cave Game", "A folder with a very long name ".repeat(12).trim());
     let path = std::path::PathBuf::from(&folder);
@@ -283,36 +291,29 @@ fn a_long_game_folder_stays_inside_the_window() {
 }
 
 #[test]
-fn a_long_prompt_wraps_inside_the_window_in_the_project_and_the_chat() {
-    use build_wp_ui_egui::state::{ChatItem, FeedItem, UserItem};
+fn a_long_prompt_wraps_inside_the_window_in_the_project() {
+    use build_wp_ui_egui::state::{FeedItem, UserItem};
     // Long sentences and one very long unbroken address.
-    let long = format!("{}https://example.com/{}", "Make it exactly like the original, with the same menus, weapons and maps. ".repeat(8), "a".repeat(300));
-    for in_chat in [false, true] {
-        let text = long.clone();
-        let mut h = harness(move || {
-            let mut a = demo::app(demo::engine(Mode::Beginner, true));
-            if in_chat {
-                demo::fill_ask(&mut a);
-                a.state.chat.push(ChatItem::User(text));
-                a.state.chat.push(ChatItem::User("Make it blue".into()));
-            } else {
-                demo::fill_project(&mut a);
-                a.state.feed.push(FeedItem::User(UserItem::Text(text)));
-                a.state.feed.push(FeedItem::User(UserItem::Text("Make it blue".into())));
-            }
-            a
-        });
-        h.run_steps(4);
-        let width = h.ctx.content_rect().width();
-        let r = h.get_by_label(&long).rect();
-        assert!(r.right() <= width && r.width() <= 560.0, "the bubble ({r:?}) stays inside the {width}px window (chat: {in_chat})");
-        assert!(r.height() > 60.0, "it wraps onto several lines (chat: {in_chat})");
-        let short = h.get_by_label("Make it blue").rect();
-        assert!(short.width() < 160.0 && short.right() <= width, "a short message keeps a small bubble ({short:?}, chat: {in_chat})");
-    }
+    let long = format!("{}https://example.com/{}", "Make it exactly like the original, with the same menus, fonts and footer. ".repeat(8), "a".repeat(300));
+    let text = long.clone();
+    let mut h = harness(move || {
+        let mut a = demo::app(demo::engine(Mode::Beginner, true));
+        demo::fill_project(&mut a);
+        a.state.feed.push(FeedItem::User(UserItem::Text(text)));
+        a.state.feed.push(FeedItem::User(UserItem::Text("Make it blue".into())));
+        a
+    });
+    h.run_steps(4);
+    let width = h.ctx.content_rect().width();
+    let r = h.get_by_label(&long).rect();
+    assert!(r.right() <= width && r.width() <= 560.0, "the bubble ({r:?}) stays inside the {width}px window");
+    assert!(r.height() > 60.0, "it wraps onto several lines");
+    let short = h.get_by_label("Make it blue").rect();
+    assert!(short.width() < 160.0 && short.right() <= width, "a short message keeps a small bubble ({short:?})");
 }
 
 #[test]
+#[ignore = "Craft Anything's game screens aren't in Build WP's UI"]
 fn a_game_project_shows_its_asset_spending_and_can_raise_the_budget() {
     use build_wp_engine::workspace::{AssetRecord, TargetRef, Workspace};
     let d = tempfile::tempdir().unwrap();
@@ -431,7 +432,8 @@ fn the_builders_checklist_is_pinned_above_the_prompt_box() {
 fn a_long_plan_scrolls_and_its_divider_sets_its_height() {
     use build_wp_ui_egui::state::{FeedItem, PlanStatus, PlanStep};
     const DIVIDER: &str = "Drag to give the plan more or less room; double-click to reset";
-    let mut h = harness(move || {
+    // Tall enough that the plan has room to grow under the site's header and steps.
+    let mut h = harness_sized(egui::vec2(1280.0, 1100.0), move || {
         let mut a = demo::app(demo::engine(Mode::Beginner, true));
         demo::fill_project(&mut a);
         let steps = (1..=40).map(|n| PlanStep { text: format!("Step {n}"), doing: String::new(), status: PlanStatus::Todo }).collect();
@@ -461,26 +463,88 @@ fn a_long_plan_scrolls_and_its_divider_sets_its_height() {
 }
 
 #[test]
-fn the_sidebar_lists_projects_and_moves_between_them() {
+fn the_sidebar_lists_sites_and_moves_between_them() {
     let mut h = harness(|| {
         let mut a = demo::app(demo::engine(Mode::Beginner, true));
         demo::fill_projects(&mut a);
         a
     });
     h.run_steps(3);
-    h.get_by_label("New project");
-    assert!(h.query_by_label("Look inside an app").is_none(), "looking inside is on the New project screen");
+    h.get_by_label("New rebuild");
     h.get_by_label("Settings");
-    h.get_by_label("Snake, Ready").click();
+    h.get_by_label("Bakery Blog, Ready").click();
     h.run_steps(3);
     assert_eq!(h.state().state.screen, Screen::Project);
-    assert_eq!(h.state().workspace.as_ref().map(|w| w.manifest.name.as_str()), Some("Snake"));
-    h.get_by_label("New project").click();
+    assert_eq!(h.state().workspace.as_ref().map(|w| w.manifest.name.as_str()), Some("Bakery Blog"));
+    h.get_by_label("Activity");
+    h.get_by_label("New rebuild").click();
     h.run_steps(3);
     assert_eq!(h.state().state.screen, Screen::Home);
     h.get_by_label("Settings").click();
     h.run_steps(3);
     assert!(h.state().state.settings_open);
+}
+
+/// Projects that aren't WordPress rebuilds (Craft Anything's) stay out of the list of sites.
+#[test]
+fn only_wordpress_sites_are_listed() {
+    let mut h = harness(|| {
+        let mut a = demo::app(demo::engine(Mode::Beginner, true));
+        demo::fill_projects(&mut a);
+        if let Some(p) = a.projects.get_mut(0) {
+            p.manifest.wordpress = None;
+        }
+        a
+    });
+    h.run_steps(3);
+    assert!(h.query_by_label("Demo Shop, Building").is_none());
+    h.get_by_label("Bakery Blog, Ready");
+}
+
+/// New rebuild is a wizard: the site (folder and address), the post templates, then a review
+/// with Start. Next opens once the site is set; a step reached can be clicked to go back.
+#[test]
+fn the_new_rebuild_wizard_goes_step_by_step() {
+    let mut h = harness(|| {
+        let mut a = demo::app(demo::engine(Mode::Beginner, true));
+        demo::deep(&mut a);
+        a
+    });
+    h.run_steps(3);
+    h.get_by_label("Rebuild your WordPress site");
+    h.get_by_label("Where is the WordPress site?");
+    h.get_by_label("What address does it open at?");
+    h.get_by_label("Next").click();
+    h.run_steps(2);
+    assert_eq!(h.state().wp.step, 0, "no site yet: Next waits for it");
+    {
+        let a = h.state_mut();
+        a.wp.root = Some("/sites/shop".into());
+        a.wp.url = "localhost:8080".into();
+    }
+    h.run_steps(2);
+    h.get_by_label("Next").click();
+    h.run_steps(3);
+    assert_eq!(h.state().wp.step, 1);
+    h.get_by_label("Which post shows how posts look?");
+    // Without an example, Next says what it does.
+    h.get_by_label("Skip").click();
+    h.run_steps(3);
+    assert_eq!(h.state().wp.step, 2);
+    h.get_by_label("Ready to rebuild");
+    h.get_by_label("None: the pages only");
+    h.get_by_label("Start");
+    h.get_by_label("Step 1: Your site").click();
+    h.run_steps(3);
+    assert_eq!(h.state().wp.step, 0, "back to the site");
+    // Clean room: rebuilding reads the site's files, so Deep mode is offered (without Ghidra).
+    h.state_mut().settings.deep_mode = false;
+    h.run_steps(2);
+    h.get_by_label("Rebuilding WordPress needs Deep mode");
+    h.get_by_label("Turn on Deep mode").click();
+    h.run_steps(3);
+    assert!(h.state().settings.deep_mode);
+    assert_eq!(h.state().state.modal, None, "no Ghidra offer: WordPress doesn't need it");
 }
 
 #[test]
@@ -586,6 +650,7 @@ fn tab_completes_a_slash_command_and_keeps_focus() {
 }
 
 #[test]
+#[ignore = "Craft Anything's Make screen isn't in Build WP's UI"]
 fn pictures_of_the_original_go_with_the_draft_then_into_the_project() {
     use build_wp_engine::workspace::{TargetRef, Workspace};
     let d = tempfile::tempdir().unwrap();
@@ -653,6 +718,7 @@ fn a_finished_game_offers_to_play_it() {
 }
 
 #[test]
+#[ignore = "Pinned builds aren't in Build WP's sidebar"]
 fn a_finished_build_can_be_pinned_and_opened_from_the_sidebar() {
     use build_wp_engine::workspace::{Status, TargetRef, Workspace};
     let d = tempfile::tempdir().unwrap();
@@ -896,6 +962,7 @@ fn a_long_answer_scrolls_with_the_conversation_and_comes_back_after_a_restart() 
 }
 
 #[test]
+#[ignore = "Craft Anything's Make screen isn't in Build WP's UI"]
 fn website_choice_stays_picked_while_the_address_is_empty() {
     let mut h = harness(|| general(demo::app(demo::engine(Mode::Beginner, true))));
     h.run_steps(3);
@@ -916,6 +983,7 @@ fn website_choice_stays_picked_while_the_address_is_empty() {
 }
 
 #[test]
+#[ignore = "Build WP has one mode, with Deep on"]
 fn mode_switch_and_deep_toggle() {
     let store = tempfile::tempdir().unwrap();
     let empty = store.path().to_path_buf();
@@ -951,21 +1019,23 @@ fn mode_switch_and_deep_toggle() {
 
 #[test]
 fn a_failure_with_a_log_offers_to_open_it_and_one_without_does_not() {
+    use build_wp_ui_egui::state::FeedItem;
     let mut h = harness(|| {
         let mut a = demo::app(demo::engine(Mode::Beginner, true));
-        demo::fill_ask(&mut a);
-        a.state.chat = vec![ChatItem::Error { message: "It failed.".into(), remediation: Some("ssh printed: no".into()), log: None }];
+        demo::fill_project(&mut a);
+        a.state.feed = vec![FeedItem::Error { message: "It failed.".into(), remediation: Some("ssh printed: no".into()), log: None }];
         a
     });
     h.run_steps(4);
     h.get_by_label_contains("ssh printed: no");
     assert!(h.query_by_label("Open log").is_none());
-    h.state_mut().state.chat = vec![ChatItem::Error { message: "It failed.".into(), remediation: None, log: Some("/tmp/agent.log".into()) }];
+    h.state_mut().state.feed = vec![FeedItem::Error { message: "It failed.".into(), remediation: None, log: Some("/tmp/agent.log".into()) }];
     h.run_steps(4);
     h.get_by_label("Open log");
 }
 
 #[test]
+#[ignore = "Craft Anything's Ask screen isn't in Build WP's UI"]
 fn ask_screen_renders_every_chat_item_and_consent_answers() {
     let mut h = harness(|| {
         let mut a = demo::app(demo::engine(Mode::Beginner, true));
@@ -981,6 +1051,7 @@ fn ask_screen_renders_every_chat_item_and_consent_answers() {
 }
 
 #[test]
+#[ignore = "Craft Anything's Ask screen isn't in Build WP's UI"]
 fn asking_without_ai_runs_the_built_in_engines() {
     let mut h = harness(|| {
         let mut a = demo::app(demo::engine(Mode::Beginner, true));
@@ -1038,6 +1109,7 @@ fn asking_an_ai_that_is_turned_off_says_so_instead_of_looking_alone() {
 }
 
 #[test]
+#[ignore = "Craft Anything's Ask screen isn't in Build WP's UI"]
 fn opening_a_file_lands_on_ask_with_a_first_look() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("tiny-program");
@@ -1059,6 +1131,7 @@ fn opening_a_file_lands_on_ask_with_a_first_look() {
 }
 
 #[test]
+#[ignore = "Craft Anything's game screens aren't in Build WP's UI"]
 fn a_picked_game_shows_what_its_made_of_and_can_be_asked_about() {
     let d = tempfile::tempdir().unwrap();
     let game = d.path().join("Game");
@@ -1104,6 +1177,7 @@ fn opening_a_missing_file_is_a_calm_error() {
 }
 
 #[test]
+#[ignore = "Build WP has one mode, with Deep on"]
 fn clean_room_asks_for_deep_mode_instead_of_opening_a_file() {
     use build_wp_ui_egui::state::Modal;
     let mut h = harness(|| demo::app(demo::engine(Mode::Beginner, true)));
@@ -1132,6 +1206,7 @@ fn clean_room_asks_for_deep_mode_instead_of_opening_a_file() {
 }
 
 #[test]
+#[ignore = "The Advanced workbench isn't in Build WP's UI"]
 fn workbench_lists_fall_back_gracefully() {
     let mut h = harness(|| {
         let mut a = demo::app(demo::engine(Mode::Experienced, true));
@@ -1167,6 +1242,7 @@ fn workbench_lists_fall_back_gracefully() {
 }
 
 #[test]
+#[ignore = "The Advanced workbench isn't in Build WP's UI"]
 fn the_agent_console_status_stays_clear_of_its_tabs_when_narrow() {
     let mut h = harness_sized(egui::vec2(1000.0, 500.0), || {
         let mut a = demo::app(demo::engine(Mode::Experienced, true));
@@ -1184,6 +1260,7 @@ fn the_agent_console_status_stays_clear_of_its_tabs_when_narrow() {
 }
 
 #[test]
+#[ignore = "The Advanced workbench isn't in Build WP's UI"]
 fn the_agent_console_keeps_its_size() {
     // The console's history and prompt box came out 17 points taller than the panel, so the panel
     // grew by that every frame until its maximum, and then the top of its tabs was cut off.
@@ -1202,6 +1279,7 @@ fn the_agent_console_keeps_its_size() {
 }
 
 #[test]
+#[ignore = "The Advanced workbench isn't in Build WP's UI"]
 fn the_agent_console_prompt_box_starts_tall_and_grows_inside_the_window() {
     // #942: it started one line tall, too short to read what was being typed.
     let mut h = harness_sized(egui::vec2(1920.0, 1030.0), || {
@@ -1235,6 +1313,7 @@ fn the_agent_console_prompt_box_starts_tall_and_grows_inside_the_window() {
 }
 
 #[test]
+#[ignore = "The Advanced workbench isn't in Build WP's UI"]
 fn the_agent_console_leaves_room_for_the_code_in_a_small_window() {
     let mut h = harness_sized(egui::vec2(1000.0, 500.0), || {
         let mut a = demo::app(demo::engine(Mode::Experienced, true));
@@ -1250,6 +1329,7 @@ fn the_agent_console_leaves_room_for_the_code_in_a_small_window() {
 }
 
 #[test]
+#[ignore = "The Advanced workbench isn't in Build WP's UI"]
 fn the_agent_console_opens_at_its_default_size() {
     // The first frame guessed the prompt box too short; the panel grew to fit and saved that size.
     let mut h = harness_sized(egui::vec2(1920.0, 1030.0), || {
@@ -1279,6 +1359,7 @@ fn the_agent_console_opens_at_its_default_size() {
 }
 
 #[test]
+#[ignore = "The command palette isn't in Build WP's UI"]
 fn command_palette_opens_and_lists_tools() {
     let mut h = harness(|| demo::app(demo::engine(Mode::Experienced, true)));
     h.run_steps(3);
@@ -1294,6 +1375,7 @@ fn command_palette_opens_and_lists_tools() {
 /// #584: the palette's list jumped back to the top after every scroll, because the selected row
 /// asked to be scrolled into view on every frame.
 #[test]
+#[ignore = "The command palette isn't in Build WP's UI"]
 fn the_command_palette_stays_where_it_was_scrolled() {
     let mut h = harness(|| demo::app(demo::engine(Mode::Experienced, true)));
     h.run_steps(3);
@@ -1630,27 +1712,28 @@ fn zoom_stays_between_half_and_double() {
 #[test]
 fn title_bar_keeps_its_size_when_zoomed() {
     let on_screen = |zoom: f32| {
-        let mut h = harness_sized(egui::vec2(1360.0, 600.0), || demo::app(demo::engine(Mode::Experienced, true)));
+        let mut h = harness_sized(egui::vec2(1360.0, 600.0), || demo::app(demo::engine(Mode::Beginner, true)));
         h.ctx.set_zoom_factor(zoom);
         h.run_steps(4);
-        // The topmost node with the label: Settings and Advanced appear in the bar first.
+        // The topmost node with the label: the app's name is in the bar.
         let rect = |label: &str| {
             let r = h.get_all_by_label(label).map(|n| n.rect()).min_by(|a, b| a.top().total_cmp(&b.top())).unwrap();
             egui::Rect::from_min_max(r.min * zoom, r.max * zoom)
         };
-        (rect("Settings"), rect("Advanced"), rect("Filter"))
+        (rect("Build WP"), rect("Rebuild your WordPress site"))
     };
-    let (settings, advanced, filter) = on_screen(1.0);
-    // The bar is the system title bar's height, and its controls sit centred in it.
-    assert!((settings.center().y - 16.0).abs() <= 1.0, "settings button at {settings:?}");
+    let (name, title) = on_screen(1.0);
+    // The bar is the system title bar's height, and its name sits centred in it.
+    let middle = if build_wp_ui_egui::titlebar::NATIVE_FRAME { 16.0 } else { 20.0 };
+    assert!((name.center().y - middle).abs() <= 1.5, "the app's name at {name:?}");
     for zoom in [0.5, 1.5] {
-        let (s, a, f) = on_screen(zoom);
-        for (name, at_100, now) in [("Settings", settings, s), ("Advanced", advanced, a)] {
-            let moved = (now.min - at_100.min).length().max((now.max - at_100.max).length());
-            assert!(moved <= 1.0, "{name} moved {moved} pt at {zoom}x: {at_100:?} → {now:?}");
+        let (n, t) = on_screen(zoom);
+        if build_wp_ui_egui::titlebar::NATIVE_FRAME {
+            let moved = (n.min - name.min).length().max((n.max - name.max).length());
+            assert!(moved <= 1.0, "the app's name moved {moved} pt at {zoom}x: {name:?} → {n:?}");
         }
-        let grew = f.height() / filter.height();
-        assert!((grew - zoom).abs() < 0.15, "the body should zoom: Filter grew {grew}x at {zoom}x");
+        let grew = t.height() / title.height();
+        assert!((grew - zoom).abs() < 0.15, "the body should zoom: the title grew {grew}x at {zoom}x");
     }
 }
 
@@ -1666,14 +1749,15 @@ fn settings_window_tabs_draw() {
     // move (#68).
     let edge = |h: &Harness<'static, CraftApp>| h.get_all_by_label("Close").map(|n| n.rect().right()).fold(f32::INFINITY, f32::min);
     let right = edge(&h);
-    for tab in ["Engines", "AI", "Builds", "Plugins", "Safety", "General"] {
+    for tab in ["AI", "Builds", "Safety", "General"] {
         h.get_by_label(tab).click();
         h.run_steps(2);
         assert_eq!(edge(&h), right, "the Settings window changed width on {tab}");
     }
-    h.get_by_label("Studio Light").click();
+    assert!(h.query_by_label("Engines").is_none() && h.query_by_label("Plugins").is_none(), "not part of Build WP");
+    h.get_by_label("Dark").click();
     h.run_steps(3);
-    assert_eq!(h.state().settings.theme, "studio-light");
+    assert_eq!(h.state().settings.theme, "studio");
 
     // At the same window size, the same tab keeps its content bounds with and without scrolling.
     let content_bounds = |overflow: bool| {
@@ -1725,9 +1809,6 @@ fn settings_controls_change_builds_art_and_studying() {
     h.run_steps(2);
     assert_eq!(h.state().settings.build.picture_good_enough, Some(80.0));
     h.get_by_label("Budget for a new project");
-    h.get_by_label("Plugins").click();
-    h.run_steps(2);
-    h.get_by_label("No plugins yet.");
     h.get_by_label("Safety").click();
     h.run_steps(2);
     assert!(!h.state().settings.runtime_study);
@@ -1751,7 +1832,8 @@ fn a_website_check_lists_each_pages_likeness() {
 
 #[test]
 fn a_check_shows_the_claims_that_dont_hold_and_the_rest_on_request() {
-    let mut h = harness(|| {
+    // Tall enough for the whole conversation under the site's header and steps.
+    let mut h = harness_sized(egui::vec2(1280.0, 1800.0), || {
         let mut a = demo::app(demo::engine(Mode::Beginner, true));
         demo::fill_project(&mut a);
         a
@@ -2040,8 +2122,8 @@ fn builds_past_the_limit_wait_their_turn_on_screen() {
     use build_wp_engine::workspace::{TargetRef, Workspace};
     use build_wp_ui_egui::state::FeedItem;
     let d = tempfile::tempdir().unwrap();
-    let a = Workspace::create(d.path(), "Alpha", "A notes app", TargetRef::None).unwrap();
-    let b = Workspace::create(d.path(), "Beta", "A timer app", TargetRef::None).unwrap();
+    let a = as_site(Workspace::create(d.path(), "Alpha", "A notes app", TargetRef::None).unwrap());
+    let b = as_site(Workspace::create(d.path(), "Beta", "A timer app", TargetRef::None).unwrap());
     let runs = StandIns::new();
     let (dir, r) = (d.path().to_path_buf(), runs.clone());
     let mut h = harness(move || stand_in_app(dir, &r));
@@ -2107,18 +2189,13 @@ fn a_projects_saved_time_and_ai_use_show_beside_it_and_the_session_total_in_the_
         a
     });
     h.run_steps(3);
-    h.get_by_label("Time spent");
-    h.get_by_label("12m 05s");
-    // A coding agent's figure is called an estimate, in the open and not only on hover.
-    h.get_by_label("AI cost (estimate)");
-    h.get_by_label("The coding agent's estimate at API prices, not your bill. A subscription isn't charged this.");
-    h.get_by_label("1.2M");
-    // The project's row and the title bar's session total.
-    h.get_by_label("about $3.21");
+    // The site's steps say how long its builds took; the title bar has the session's AI use.
+    h.get_by_label("12m 05s building");
     h.get_by_label("about $3.21 (estimate)");
 }
 
 #[test]
+#[ignore = "The cost is in the site screen's tooltip, not a row of its own"]
 fn a_big_cost_doesnt_paint_over_its_caption() {
     use build_wp_engine::workspace::ProjectUsage;
     let d = tempfile::tempdir().unwrap();
@@ -2143,6 +2220,7 @@ fn a_big_cost_doesnt_paint_over_its_caption() {
 }
 
 #[test]
+#[ignore = "The Engines settings aren't in Build WP's UI"]
 fn ghidras_memory_is_automatic_until_the_person_sets_it() {
     let mut h = harness_sized(egui::vec2(1280.0, 1000.0), || {
         let mut a = demo::app(demo::engine(Mode::Beginner, true));
@@ -2163,6 +2241,7 @@ fn ghidras_memory_is_automatic_until_the_person_sets_it() {
 }
 
 #[test]
+#[ignore = "Craft Anything's Make screen isn't in Build WP's UI (see the_new_rebuild_wizard_goes_step_by_step)"]
 fn the_front_door_makes_something_or_just_looks_inside() {
     use build_wp_ui_egui::state::Modal;
     let mut h = harness(|| demo::app(demo::engine(Mode::Beginner, true)));
@@ -2213,6 +2292,7 @@ fn the_front_door_makes_something_or_just_looks_inside() {
 }
 
 #[test]
+#[ignore = "Craft Anything's Make screen isn't in Build WP's UI"]
 fn new_project_does_not_shift_when_its_scrollbar_is_not_needed() {
     let mut h = harness_sized(egui::vec2(1000.0, 700.0), || general(demo::app(demo::engine(Mode::Beginner, true))));
     h.run_steps(3);
@@ -2335,9 +2415,9 @@ fn a_build_that_stopped_part_way_offers_to_continue() {
     use build_wp_engine::workspace::{Status, TargetRef, Workspace};
     let d = tempfile::tempdir().unwrap();
     // Paused by the person, and one the app closed on mid-build (its status still says Building).
-    let mut paused = Workspace::create(d.path(), "Alpha", "A notes app", TargetRef::None).unwrap();
+    let mut paused = as_site(Workspace::create(d.path(), "Alpha", "A notes app", TargetRef::None).unwrap());
     paused.set_status(Status::Stopped, "Paused. Send a message to continue.").unwrap();
-    let mut cut = Workspace::create(d.path(), "Beta", "A timer app", TargetRef::None).unwrap();
+    let mut cut = as_site(Workspace::create(d.path(), "Beta", "A timer app", TargetRef::None).unwrap());
     cut.set_status(Status::Building, "Building the first version…").unwrap();
     let runs = StandIns::new();
     let (dir, starter) = (d.path().to_path_buf(), runs.starter());
@@ -2384,19 +2464,21 @@ fn a_build_that_stopped_part_way_offers_to_continue() {
 }
 
 #[test]
-fn the_builders_open_questions_show_beside_the_project() {
+fn the_builders_open_questions_show_with_the_sites_pages() {
     let mut h = harness(|| {
         let mut a = demo::app(demo::engine(Mode::Beginner, true));
         demo::fill_project(&mut a);
+        a.state.site_tab = build_wp_ui_egui::state::SiteTab::Pages;
         a
     });
     h.run_steps(3);
     h.get_by_label("Open questions");
-    h.get_by_label("May the original's logo and text be reused, or must they be placeholders?");
+    h.get_by_label("Is the shop's newsletter form sent anywhere, or only shown?");
     h.get_by_label("Answer any of them in a message below.");
 }
 
 #[test]
+#[ignore = "Craft Anything's game screens aren't in Build WP's UI"]
 fn saves_a_picture_from_a_unity_bundle() {
     use build_wp_testkit::games::{unity_bundle_with, unity_serialized_file, unity_texture2d};
     use build_wp_ui_egui::{game_files, state::Modal};
@@ -2453,6 +2535,7 @@ fn a_wordpress_site_is_rebuilt_from_its_folder_address_and_example_posts() {
         let a = h.state_mut();
         a.wp.root = Some(site.clone());
         a.wp.url = "localhost:8089".into();
+        a.wp.step = 1;
         a.wp.example_input = "/news/hello/".into();
     }
     h.run_steps(2);
@@ -2480,6 +2563,7 @@ fn a_wordpress_site_is_rebuilt_from_its_folder_address_and_example_posts() {
 }
 
 #[test]
+#[ignore = "Craft Anything's Make screen isn't in Build WP's UI"]
 fn a_new_project_can_start_in_a_folder_that_already_has_the_persons_files() {
     use build_wp_ai::rebuild::StandIns;
     use build_wp_engine::workspace::{ExistingFiles, Workspace};
@@ -2528,6 +2612,7 @@ fn a_new_project_can_start_in_a_folder_that_already_has_the_persons_files() {
 /// "Work on my project": the person's own folder, its files edited in place without a question,
 /// and the project named after it. An empty folder isn't taken; a folder that's a project opens.
 #[test]
+#[ignore = "Craft Anything's Make screen isn't in Build WP's UI"]
 fn the_front_door_works_on_a_project_the_person_already_has() {
     use build_wp_ai::rebuild::StandIns;
     use build_wp_engine::workspace::{ExistingFiles, TargetRef, Workspace};
@@ -2596,6 +2681,7 @@ fn the_front_door_works_on_a_project_the_person_already_has() {
 /// A Godot project's files decide its engine: Start gets Godot, never the Unity that a request
 /// reading as a game would.
 #[test]
+#[ignore = "Craft Anything's Make screen isn't in Build WP's UI"]
 fn work_on_my_project_builds_with_the_engine_its_folder_uses() {
     use build_wp_engines::game::{Builder, Inventory};
     use build_wp_ui_egui::state::Modal;
@@ -2643,6 +2729,7 @@ fn settings_list_projects_from_more_folders_and_remove_them_from_the_list_only()
 }
 
 #[test]
+#[ignore = "The Engines settings aren't in Build WP's UI"]
 fn a_typed_space_stays_in_a_settings_path() {
     let mut h = harness(|| {
         let mut a = demo::app(demo::engine(Mode::Beginner, true));
@@ -2697,48 +2784,37 @@ fn long_agent_answers_do_not_push_the_conversation_under_the_sidebar() {
         include_str!("fixtures/message-width.md").to_string(),
     ];
     for size in [egui::vec2(1920.0, 1032.0), egui::vec2(1280.0, 820.0)] {
-        for in_chat in [false, true] {
-            for (case, reply) in replies.iter().enumerate() {
-                let reply = reply.clone();
-                let mut h = harness_sized(size, move || {
-                    let mut a = demo::app(demo::engine(Mode::Beginner, true));
-                    if in_chat {
-                        demo::fill_ask(&mut a);
-                        a.state.chat = vec![ChatItem::Assistant { text: "Before the long answer".into(), backend: None, streaming: false }];
-                    } else {
-                        demo::fill_project(&mut a);
-                        a.state.feed = vec![FeedItem::Agent { text: "Before the long answer".into(), streaming: false }];
-                    }
-                    a
-                });
-                h.run_steps(3);
-                if in_chat {
-                    h.state_mut().state.chat.push(ChatItem::Assistant { text: reply.clone(), backend: None, streaming: false });
-                    h.state_mut().state.chat.push(ChatItem::Assistant { text: "After the long answer".into(), backend: None, streaming: false });
-                } else {
-                    h.state_mut().state.feed.push(FeedItem::Agent { text: reply.clone(), streaming: false });
-                    h.state_mut().state.feed.push(FeedItem::Agent { text: "After the long answer".into(), streaming: false });
-                }
-                h.run_steps(4);
-                let composer = h.get_by_label(if in_chat { "Ask a question" } else { "Ask for a change" }).rect();
-                let mut long = Vec::new();
-                for shape in &h.output().shapes {
-                    text_rects(&shape.shape, &mut long);
-                }
-                assert!(!long.is_empty(), "the answer was not painted");
-                let after = h.get_by_label("After the long answer").rect();
-                assert!(
-                    long.iter().all(|r| r.left() >= composer.left() - 2.0 && r.right() <= composer.right() + 2.0)
-                        && after.left() >= composer.left() - 1.0
-                        && after.right() <= composer.right() + 1.0,
-                    "the answer displaced the conversation: long={long:?}, answer={after:?}, composer={composer:?}, size={size:?}, chat={in_chat}, case={case}"
-                );
+        for (case, reply) in replies.iter().enumerate() {
+            let reply = reply.clone();
+            let mut h = harness_sized(size, move || {
+                let mut a = demo::app(demo::engine(Mode::Beginner, true));
+                demo::fill_project(&mut a);
+                a.state.feed = vec![FeedItem::Agent { text: "Before the long answer".into(), streaming: false }];
+                a
+            });
+            h.run_steps(3);
+            h.state_mut().state.feed.push(FeedItem::Agent { text: reply.clone(), streaming: false });
+            h.state_mut().state.feed.push(FeedItem::Agent { text: "After the long answer".into(), streaming: false });
+            h.run_steps(4);
+            let composer = h.get_by_label("Ask for a change").rect();
+            let mut long = Vec::new();
+            for shape in &h.output().shapes {
+                text_rects(&shape.shape, &mut long);
             }
+            assert!(!long.is_empty(), "the answer was not painted");
+            let after = h.get_by_label("After the long answer").rect();
+            assert!(
+                long.iter().all(|r| r.left() >= composer.left() - 2.0 && r.right() <= composer.right() + 2.0)
+                    && after.left() >= composer.left() - 1.0
+                    && after.right() <= composer.right() + 1.0,
+                "the answer displaced the conversation: long={long:?}, answer={after:?}, composer={composer:?}, size={size:?}, case={case}"
+            );
         }
     }
 }
 
 #[test]
+#[ignore = "Craft Anything's Make screen isn't in Build WP's UI"]
 fn make_says_who_builds_and_a_picked_builder_stays_with_the_project() {
     use build_wp_ai::{BackendConfig, BackendKind, rebuild::StandIns};
     use build_wp_engine::workspace::Workspace;
@@ -2786,7 +2862,9 @@ fn a_turned_off_make_choice_says_who_builds_instead() {
             enabled: false,
         });
         a.state.make.ai = Some("Off".into());
-        a.state.make.general = true;
+        // "Built by" is on the New rebuild wizard's last step.
+        demo::deep(&mut a);
+        a.wp.step = 2;
         a
     });
     h.run_steps(3);
@@ -2834,15 +2912,18 @@ fn with_nothing_to_build_with_start_offers_what_was_found_instead_of_a_dead_end(
         let mut a = demo::app(demo::engine(Mode::Beginner, true));
         a.backends.clear();
         a.detected = Some(Vec::new());
-        a.state.make.general = true;
+        // "Built by" and Start are on the New rebuild wizard's last step.
+        demo::deep(&mut a);
+        a.wp.root = Some("/sites/shop".into());
+        a.wp.url = "localhost:8080".into();
+        a.wp.step = 2;
         a
     });
     h.run_steps(3);
     h.get_by_label("Building needs a coding agent such as Claude Code, or an AI with an API key.");
-    h.state_mut().state.make.request = "A notes app".into();
     // The fixture supplies discovery results; keep host detection out of this UI test.
     h.state_mut().detecting = true;
-    h.state_mut().start_make();
+    h.state_mut().start_wordpress();
     h.run_steps(2);
     assert_eq!(h.state().state.modal, Some(Modal::NeedBuilder { start: true }));
     // The simulated discovery has now found an agent.
@@ -3049,6 +3130,7 @@ fn a_backend_cant_be_removed_while_its_key_is_being_saved() {
 }
 
 #[test]
+#[ignore = "Craft Anything's Make screen isn't in Build WP's UI"]
 fn start_is_in_view_at_a_common_window_height() {
     use build_wp_engine::workspace::TargetRef;
     for app_target in [false, true] {
@@ -3152,12 +3234,12 @@ fn a_project_that_needs_you_says_so_in_the_sidebar() {
     let mut h = harness(|| {
         let mut a = demo::app(demo::engine(Mode::Beginner, true));
         demo::fill_projects(&mut a);
-        let root = a.projects.iter().find(|w| w.manifest.name == "Snake").unwrap().root.clone();
+        let root = a.projects.iter().find(|w| w.manifest.name == "Bakery Blog").unwrap().root.clone();
         a.asking.insert(root);
         a
     });
     h.run_steps(3);
-    h.get_by_label("Snake, Needs you");
+    h.get_by_label("Bakery Blog, Needs you");
 }
 
 #[test]
@@ -3203,6 +3285,7 @@ fn opening_another_target_starts_a_new_conversation() {
 }
 
 #[test]
+#[ignore = "The Advanced workbench isn't in Build WP's UI"]
 fn advanced_mode_keeps_projects_and_their_questions_in_sight() {
     let mut h = harness(|| {
         let mut a = demo::app(demo::engine(Mode::Experienced, true));
@@ -3247,7 +3330,10 @@ fn a_project_is_renamed_duplicated_and_deleted_from_its_page() {
         a
     });
     h.run_steps(3);
-    h.get_by_label("Rename").click();
+    // Rename, Duplicate and Delete are under More on the site's page.
+    h.get_by_label("More").click();
+    h.run_steps(2);
+    h.get_by_label("Rename…").click();
     h.run_steps(2);
     assert_eq!(h.state().state.modal, Some(Modal::Rename(root.clone())));
     h.state_mut().state.rename_input = "Snake II".into();
@@ -3257,10 +3343,14 @@ fn a_project_is_renamed_duplicated_and_deleted_from_its_page() {
 
     assert!(wait(&mut h, |a| a.workspace.as_ref().is_some_and(|w| w.manifest.name == "Snake II")), "renamed through project_rename");
 
+    h.get_by_label("More").click();
+    h.run_steps(2);
     h.get_by_label("Duplicate").click();
     assert!(wait(&mut h, |a| a.projects.iter().any(|w| w.manifest.name == "Snake II copy")), "the copy is listed");
 
-    h.get_by_label("Delete the project").click();
+    h.get_by_label("More").click();
+    h.run_steps(2);
+    h.get_by_label("Delete…").click();
     h.run_steps(2);
     h.get_by_label("Delete Snake II?");
     h.get_by_label("Delete it").click();
@@ -3287,6 +3377,7 @@ fn messages_float_over_the_screen_and_an_error_isnt_replaced() {
 }
 
 #[test]
+#[ignore = "The site screen has no folded details: the header and steps sit above the feed"]
 fn a_narrow_window_folds_the_sidebar_and_puts_the_project_details_above_the_feed() {
     let mut h = harness_sized(egui::vec2(760.0, 820.0), || {
         let mut a = demo::app(demo::engine(Mode::Beginner, true));
@@ -3391,6 +3482,7 @@ fn the_switches_under_the_prompt_box_never_overlap() {
 }
 
 #[test]
+#[ignore = "Craft Anything's Make screen isn't in Build WP's UI"]
 fn a_very_long_app_file_name_keeps_start_inside_the_window() {
     use build_wp_engine::workspace::TargetRef;
     let name = format!("{}.apk", "com.example.some-very-long-apkmirror-name-".repeat(5));

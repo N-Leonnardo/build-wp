@@ -4,26 +4,20 @@
 use crate::CraftApp;
 use crate::i18n::{self, tr};
 use crate::palette::{self, AppCommand};
-use crate::state::Screen;
-use build_wp_engine::Mode;
 use muda::accelerator::{Accelerator, Code, Modifiers};
-use muda::{AboutMetadata, CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu};
+use muda::{AboutMetadata, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu};
 use std::sync::mpsc::{Receiver, channel};
 
 #[derive(Debug, Clone, Copy)]
 enum Action {
     App(AppCommand),
-    NewProject,
-    Palette,
-    Mode(Mode),
-    Deep(bool),
+    NewRebuild,
     Quit,
 }
 
 /// A menu entry with a translated label, retitled when the language changes.
 enum Label {
     Item(MenuItem),
-    Check(CheckMenuItem),
     Sub(Submenu),
     System(PredefinedMenuItem),
 }
@@ -33,7 +27,6 @@ impl Label {
     fn set(&self, text: &str) {
         match self {
             Label::Item(i) => i.set_text(text),
-            Label::Check(i) => i.set_text(text),
             Label::Sub(i) => i.set_text(text),
             Label::System(i) => i.set_text(text),
         }
@@ -47,12 +40,8 @@ pub struct MenuBar {
     /// Each label with its English text, and the language they're shown in.
     labels: Vec<(Label, &'static str)>,
     language: String,
-    /// What only makes sense once first run is done (the palette's rule).
+    /// What only makes sense once first run is done.
     gated: Vec<MenuItem>,
-    simple: CheckMenuItem,
-    advanced: CheckMenuItem,
-    clean: CheckMenuItem,
-    deep: CheckMenuItem,
     picked: Receiver<MenuId>,
 }
 
@@ -74,23 +63,8 @@ impl MenuBar {
         };
         let settings = item("Settings", cmd(Code::Comma), Action::App(AppCommand::Settings));
         let quit = item("Quit Build WP", cmd(Code::KeyQ), Action::Quit);
-        let new_project = item("New project", cmd(Code::KeyN), Action::NewProject);
-        let open_file = item("Open a file…", cmd(Code::KeyO), Action::App(AppCommand::OpenFile));
-        let open_folder =
-            item("Open a folder or app bundle…", Some(Accelerator::new(Modifiers::META | Modifiers::SHIFT, Code::KeyO)), Action::App(AppCommand::OpenFolder));
-        let export = item("Export a report (Markdown)", None, Action::App(AppCommand::ExportReport));
-        let palette = item("Command palette", cmd(Code::KeyK), Action::Palette);
+        let new_rebuild = item("New rebuild", cmd(Code::KeyN), Action::NewRebuild);
         let theme = item("Switch light / dark theme", None, Action::App(AppCommand::ToggleTheme));
-        let mut check = |label: &'static str, action: Action| {
-            let i = CheckMenuItem::new(tr(label), true, false, None);
-            actions.push((i.id().clone(), action));
-            labels.push((Label::Check(i.clone()), label));
-            i
-        };
-        let simple = check("Simple", Action::Mode(Mode::Beginner));
-        let advanced = check("Advanced", Action::Mode(Mode::Experienced));
-        let clean = check("Clean room", Action::Deep(false));
-        let deep = check("Deep", Action::Deep(true));
 
         let mut sub = |label: &'static str| {
             let s = Submenu::new(tr(label), true);
@@ -125,8 +99,8 @@ impl MenuBar {
         let menu = Menu::new();
         let built = app_menu
             .append_items(&[&about, &sep(), &settings, &sep(), &services, &sep(), &hide, &hide_others, &show_all, &sep(), &quit])
-            .and_then(|()| file.append_items(&[&new_project, &open_file, &open_folder, &sep(), &export, &sep(), &close_window]))
-            .and_then(|()| view.append_items(&[&palette, &sep(), &simple, &advanced, &sep(), &clean, &deep, &sep(), &theme, &sep(), &fullscreen]))
+            .and_then(|()| file.append_items(&[&new_rebuild, &sep(), &close_window]))
+            .and_then(|()| view.append_items(&[&theme, &sep(), &fullscreen]))
             .and_then(|()| window.append_items(&[&minimise, &zoom, &sep(), &to_front]))
             .and_then(|()| menu.append_items(&[&app_menu, &file, &view, &window, &help]));
         if let Err(e) = built {
@@ -144,12 +118,12 @@ impl MenuBar {
             let _ = tx.send(e.id);
             ctx.request_repaint();
         }));
-        let gated = vec![settings, new_project, open_file, open_folder, export, palette, theme];
-        Some(Self { _menu: menu, actions, labels, language: i18n::language(), gated, simple, advanced, clean, deep, picked })
+        let gated = vec![settings, new_rebuild, theme];
+        Some(Self { _menu: menu, actions, labels, language: i18n::language(), gated, picked })
     }
 }
 
-/// Runs what was picked since the last frame and shows the current mode and switches.
+/// Runs what was picked since the last frame.
 pub fn update(app: &mut CraftApp, ctx: &egui::Context) {
     if let Some(bar) = app.menu_bar.as_mut() {
         let language = i18n::language();
@@ -168,25 +142,12 @@ pub fn update(app: &mut CraftApp, ctx: &egui::Context) {
             i.set_enabled(ready);
         }
     }
-    let deep = app.settings.deep_mode;
-    let beginner = app.beginner();
-    for (item, on) in [(&bar.simple, beginner), (&bar.advanced, !beginner), (&bar.clean, !deep), (&bar.deep, deep)] {
-        if item.is_enabled() != ready {
-            item.set_enabled(ready);
-        }
-        if item.is_checked() != on {
-            item.set_checked(on);
-        }
-    }
     for action in picked {
         match action {
             Action::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             _ if !ready => {}
             Action::App(c) => palette::run_app_command(app, c),
-            Action::NewProject => app.state.screen = Screen::Home,
-            Action::Palette => palette::toggle(app),
-            Action::Mode(m) => app.set_mode(m),
-            Action::Deep(on) => app.set_deep(on),
+            Action::NewRebuild => app.new_rebuild(),
         }
     }
 }

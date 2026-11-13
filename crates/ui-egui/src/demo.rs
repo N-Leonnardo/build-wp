@@ -214,17 +214,17 @@ pub fn detected() -> Vec<Detected> {
     ]
 }
 
-/// A demo workspace with the given fields and no saved session.
+/// A demo WordPress site's project with the given fields and no saved session.
 fn workspace(slug: &str, name: &str, request: &str, target: TargetRef, status: Status, age_min: u64) -> Workspace {
     let at = build_wp_engine::inbox::now_ms().saturating_sub(age_min * 60_000);
     Workspace {
-        root: PathBuf::from(format!("/demo/Build WP/{slug}")),
+        root: PathBuf::from(format!("/demo/Sites/build-wp/output/{slug}")),
         manifest: Manifest {
             version: build_wp_engine::workspace::MANIFEST_VERSION,
             name: name.into(),
             request: request.into(),
             target,
-            stack: "React + TypeScript (Vite)".into(),
+            stack: build_wp_ai::rebuild::WordPressKind::STACK.into(),
             status,
             note: String::new(),
             created_ms: at,
@@ -246,12 +246,12 @@ fn workspace(slug: &str, name: &str, request: &str, target: TargetRef, status: S
             awaiting_check: false,
             not_working_checks: 0,
             decompiled: false,
-            wordpress: None,
+            wordpress: Some(build_wp_engine::workspace::WordPressSource { root: format!("/demo/Sites/{slug}"), examples: Vec::new() }),
         },
     }
 }
 
-/// A few projects on Home, and an agent app ready to build.
+/// A few rebuilt sites in the sidebar, and an agent app ready to build.
 pub fn fill_projects(app: &mut CraftApp) {
     app.backends = vec![BackendConfig {
         name: "Claude Code".into(),
@@ -261,21 +261,22 @@ pub fn fill_projects(app: &mut CraftApp) {
         ssh_host: None,
         enabled: true,
     }];
-    app.state.make.url = "https://example.com".into();
-    app.state.make.request = "Recreate this website".into();
+    let site = |port: u16| TargetRef::Website { url: format!("http://localhost:{port}/") };
+    let ask = build_wp_ai::rebuild::project::WORDPRESS_REQUEST;
     app.projects = vec![
-        workspace("example-com", "example.com", "Recreate this website", TargetRef::Website { url: "https://example.com".into() }, Status::Building, 3),
-        workspace("snake", "Snake", "A snake game in Rust", TargetRef::None, Status::Ready, 60 * 26),
-        workspace("notes", "Notes", "Rebuild this app in Rust", TargetRef::Local { path: PathBuf::from("/Applications/Notes.app") }, Status::NeedsYou, 60 * 50),
+        workspace("demo-shop", "Demo Shop", ask, site(8080), Status::Building, 3),
+        workspace("bakery", "Bakery Blog", ask, site(8081), Status::Ready, 60 * 26),
+        workspace("agency", "Agency", ask, site(8082), Status::NeedsYou, 60 * 50),
     ];
 }
 
-/// A project mid-build: steps, the agent's words, collapsed tool work, a question and a check.
+/// A site mid-build: steps, the agent's words, collapsed tool work, a question and a check.
 pub fn fill_project(app: &mut CraftApp) {
     use crate::state::{FeedItem, UserItem};
     use build_wp_ai::rebuild::Step;
     use build_wp_engine::inbox::{Request, RequestKind};
-    let mut ws = workspace("example-com", "example.com", "Recreate this website", TargetRef::Website { url: "https://example.com".into() }, Status::Ready, 2);
+    let ask = build_wp_ai::rebuild::project::WORDPRESS_REQUEST;
+    let mut ws = workspace("demo-shop", "Demo Shop", ask, TargetRef::Website { url: "http://localhost:8080/".into() }, Status::Ready, 2);
     let page = |name: &str, dir: &str, similarity| build_wp_engine::workspace::PageLikeness { name: name.into(), dir: dir.into(), similarity };
     let check = CheckResult {
         similarity: Some(93.4),
@@ -298,27 +299,27 @@ pub fn fill_project(app: &mut CraftApp) {
         enabled: true,
     }];
     app.state.feed = vec![
-        FeedItem::User(UserItem::Text("Recreate this website".into())),
-        FeedItem::Step { step: Step::Study, text: "Opening https://example.com in a private browser…".into() },
-        FeedItem::Step { step: Step::Study, text: "Photographing the page and reading its layout…".into() },
+        FeedItem::User(UserItem::Text(ask.into())),
+        FeedItem::Step { step: Step::Study, text: "Checking the WordPress folder…".into() },
+        FeedItem::Step { step: Step::Study, text: "Photographing more pages (1 of 4): /about/…".into() },
         FeedItem::Step { step: Step::Build, text: "Building the first version…".into() },
-        FeedItem::Agent { text: "I studied the screenshots and the layout: one centred card with a heading, two short paragraphs and a link, on a soft grey page.".into(), streaming: false },
+        FeedItem::Agent { text: "I studied each page's HTML and screenshots: a header with the shop's menu, a hero, three product cards and a footer with four columns.".into(), streaming: false },
         FeedItem::Work { tools: ["Read", "Read", "Write", "Write", "Write", "Bash", "Bash"].iter().map(|t| (t.to_string(), Some(true))).collect(), notes: Vec::new() },
         FeedItem::Ask {
-            request: Request { id: "1-1-0".into(), kind: RequestKind::Question, title: "Is example.com your site, or should I use placeholder text?".into(), detail: "If it's yours, I can keep the original wording.".into(), choices: vec!["It's mine — keep the text".into(), "Use placeholder text".into()], allow_text: true, action: None, created_ms: 0 },
-            answer: Some("Use placeholder text".into()),
+            request: Request { id: "1-1-0".into(), kind: RequestKind::Question, title: "Should the blog page show 10 posts per page, like WordPress?".into(), detail: "WordPress is set to 10.".into(), choices: vec!["Yes, 10".into(), "Show 12".into()], allow_text: true, action: None, created_ms: 0 },
+            answer: Some("Yes, 10".into()),
         },
         FeedItem::Step { step: Step::Check, text: "Checking the build against the original…".into() },
         FeedItem::Check(check),
-        FeedItem::Agent { text: "Your version is ready: a centred card with the same spacing, font sizes and colours as the original, built with React. The words are placeholders. You could ask for a dark mode or a contact form next.".into(), streaming: false },
+        FeedItem::Agent { text: "Your site is ready: every page matches the original's spacing, fonts and colours, and posts use the new template. You could add the other post types next.".into(), streaming: false },
         FeedItem::Ask {
-            request: Request { id: "1-1-1".into(), kind: RequestKind::Approval, title: "Run a command: `curl https://example.com/robots.txt`".into(), detail: "{\n  \"command\": \"curl https://example.com/robots.txt\"\n}".into(), choices: vec![], allow_text: false, action: Some("bash:curl".into()), created_ms: 0 },
+            request: Request { id: "1-1-1".into(), kind: RequestKind::Approval, title: "Run a command: `npm install`".into(), detail: "{\n  \"command\": \"npm install\"\n}".into(), choices: vec![], allow_text: false, action: Some("bash:npm".into()), created_ms: 0 },
             answer: None,
         },
     ];
     app.facts = crate::project::Facts {
         root: ws.root.clone(),
-        open_questions: vec!["May the original's logo and text be reused, or must they be placeholders?".into()],
+        open_questions: vec!["Is the shop's newsletter form sent anywhere, or only shown?".into()],
         ..Default::default()
     };
     app.workspace = Some(ws);

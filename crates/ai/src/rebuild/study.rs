@@ -301,6 +301,16 @@ impl Worker {
         }
         self.step(ws, Step::Study, Status::Inspecting, "Writing the React, Node and MongoDB skeleton…")?;
         self.call("wp_scaffold_write", json!({"output": output}))?;
+        // The site's own title names the project, unless the person renamed it.
+        let title = kinds::website::read_json(&app.join("content").join("site.json"))
+            .and_then(|v| v.get("name").and_then(Value::as_str).map(|s| s.trim().to_string()))
+            .filter(|s| !s.is_empty());
+        if let Some(title) = title
+            && ws.manifest.name == project::wordpress_name(std::path::Path::new(&wp.root), &ws.manifest.target)
+            && let Err(e) = ws.rename(&title)
+        {
+            log::warn!("couldn't name the project {title:?}: {}", e.message);
+        }
 
         // The pages (compared with the build) and the example posts (models for their templates).
         let routes = kinds::website::read_json(&app.join(".build-wp").join("routes.json")).unwrap_or(Value::Null);

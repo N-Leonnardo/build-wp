@@ -764,10 +764,53 @@ pub struct Facts {
     pub assets: (usize, f64),
     /// The builder's open questions, most important first.
     pub open_questions: Vec<String>,
+    /// A WordPress site's pages, for the Pages tab.
+    pub pages: Vec<SitePage>,
+}
+
+/// One page of a rebuilt WordPress site.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SitePage {
+    /// Its address on the site: `/about-us/`.
+    pub path: String,
+    pub kind: PageKind,
+    /// Its screenshots' folder in `capture/` (and a check's round): "" for the front page.
+    pub dir: String,
+    /// The original's screenshot at the widest width.
+    pub shot: PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum PageKind {
+    /// Rebuilt as its own React page and compared.
+    Page,
+    /// Lists posts from the database: photographed, not compared.
+    Listing,
+    /// An example post: the template (`single-post`) its type is shown with.
+    Template(String),
+}
+
+/// The pages the study photographed: the front page, the pages compared, the ones that list
+/// posts, and the example posts. None for a project that isn't a WordPress site.
+fn site_pages(ws: &Workspace, width: u32) -> Vec<SitePage> {
+    use build_wp_ai::rebuild::kinds::{website, wordpress};
+    if ws.manifest.wordpress.is_none() {
+        return Vec::new();
+    }
+    let capture = ws.capture_dir();
+    let page = |path: String, kind: PageKind, dir: String| SitePage { shot: capture.join(&dir).join(format!("screenshot-{width}.png")), path, kind, dir };
+    let mut out = vec![page("/".into(), PageKind::Page, String::new())];
+    out.extend(website::routes(ws).into_iter().map(|r| page(r.path, PageKind::Page, format!("routes/{}", r.slug))));
+    out.extend(wordpress::listings(ws).into_iter().map(|(path, slug)| page(path, PageKind::Listing, format!("routes/{slug}"))));
+    out.extend(wordpress::examples(ws).into_iter().map(|(url, slug, template)| {
+        let path = url.splitn(4, '/').nth(3).map_or_else(|| url.clone(), |rest| format!("/{rest}"));
+        page(path, PageKind::Template(template), format!("{}/{slug}", wordpress::EXAMPLES_DIR))
+    }));
+    out
 }
 
 impl Facts {
-    pub fn read(ws: &Workspace, godot: Option<&Path>) -> Facts {
+    pub fn read(ws: &Workspace, godot: Option<&Path>, width: u32) -> Facts {
         let dir = ws.app_dir();
         let a = ws.assets();
         Facts {
@@ -778,6 +821,7 @@ impl Facts {
             // Summed from +0.0: an empty f64 `sum()` is -0.0, shown as "$-0.00".
             assets: (a.len(), a.iter().fold(0.0, |s, x| s + x.cost_usd)),
             open_questions: build_wp_ai::rebuild::self_check::open_questions(ws).into_iter().map(|u| u.question).collect(),
+            pages: site_pages(ws, width),
         }
     }
 }
@@ -806,9 +850,10 @@ impl CraftApp {
             return;
         }
         let godot = self.game_engines.as_ref().and_then(|i| i.best(build_wp_engines::game::Builder::Godot)).map(|i| i.program.clone());
+        let width = self.settings.build.widths().first().copied().unwrap_or(1440);
         r.wanted = false;
         r.at = Some(std::time::Instant::now());
-        r.job = Some(self.jobs.spawn("Read the project", false, move |_| Ok(Done::Facts(Facts::read(&ws, godot.as_deref())))));
+        r.job = Some(self.jobs.spawn("Read the project", false, move |_| Ok(Done::Facts(Facts::read(&ws, godot.as_deref(), width)))));
     }
 
     pub(crate) fn facts_read(&mut self, job: u64, facts: Option<Facts>) {
@@ -820,23 +865,6 @@ impl CraftApp {
         }
     }
 
-    /// What "Raise the budget" adds: the default budget from Settings (or $5 when that is 0).
-    pub(crate) fn asset_budget_step(&self) -> f64 {
-        let b = self.settings.assets.budget();
-        if b > 0.0 { b } else { build_wp_engine::workspace::ASSET_BUDGET_USD }
-    }
-
-    /// Give the open project another [`Self::asset_budget_step`] for generated assets, through
-    /// the project_assets_budget tool.
-    fn raise_asset_budget(&mut self) {
-        let step = self.asset_budget_step();
-        let Some(ws) = self.workspace.as_mut() else { return };
-        // The builder's tools may have changed the manifest; start from what's on disk.
-        let _ = ws.reload();
-        let params = serde_json::json!({"project": ws.root, "budget_usd": (ws.manifest.asset_budget_usd + step).min(10_000.0)});
-        self.act("project_assets_budget", params, tr("Raise the asset budget"));
-    }
-
     /// After project_assets_budget or project_assets_allow: show the project's new settings.
     pub(crate) fn assets_changed(&mut self) {
         if let Some(ws) = self.workspace.as_mut() {
@@ -844,31 +872,6 @@ impl CraftApp {
         }
         self.refresh_side_panel();
     }
-}
-
-/// A game project's generated-assets switch, and "7 · $2.10 of $5.00" once it's on or assets were made.
-fn asset_line(app: &mut CraftApp, ui: &mut Ui, ws: &Workspace) {
-    let t = Tokens::get(ui.ctx());
-    if build_wp_engines::game::Builder::from_stack(&ws.manifest.stack).is_none() {
-        return;
-    }
-    widgets::caption(ui, "Generated assets");
-    ui.add_space(4.0);
-    crate::engine_ui::assets_toggle(app, ui, ws.manifest.generate_assets);
-    let (n, spent) = app.facts.assets;
-    if !ws.manifest.generate_assets && n == 0 {
-        ui.add_space(12.0);
-        return;
-    }
-    ui.add_space(6.0);
-    let budget = ws.manifest.asset_budget_usd;
-    let amount = trf("{n} · ${spent} of ${budget}", &[("n", &n.to_string()), ("spent", &format!("{spent:.2}")), ("budget", &format!("{budget:.2}"))]);
-    ui.label(RichText::new(amount).font(theme::mono(12.5)).color(if spent >= budget { t.warning } else { t.text_dim }));
-    let step = build_wp_engines::assets::usd(app.asset_budget_step());
-    if widgets::link(ui, &trf("Raise the budget by {amount}", &[("amount", &step)])).clicked() {
-        app.raise_asset_budget();
-    }
-    ui.add_space(12.0);
 }
 
 /// Which step is current, from the feed and the project's status, and whether it's being worked
@@ -883,10 +886,13 @@ fn current_step(app: &CraftApp, ws: &Workspace) -> Option<(Step, bool)> {
 
 // ---- screen -----------------------------------------------------------------------------------
 
-/// The side panel's width, and the room the screen needs to keep it beside the feed.
-const SIDE_W: f32 = 300.0;
-const SIDE_BESIDE: f32 = 860.0;
+/// The widest the site screen's header, progress and pages get; the conversation is narrower.
+const CONTENT_W: f32 = 1040.0;
+const FEED_W: f32 = 760.0;
 
+/// A rebuilt site: its name, address and status with what can be done (open it, its folder,
+/// pause or carry on), the four steps with how alike it is, then two tabs: the builder's
+/// activity with the box to ask for changes, and every page with how alike each one is.
 pub fn show(app: &mut CraftApp, ui: &mut Ui) {
     let Some(ws) = app.workspace.clone() else {
         app.state.screen = Screen::Home;
@@ -895,117 +901,332 @@ pub fn show(app: &mut CraftApp, ui: &mut Ui) {
     // What its builds took and used, saved in the project: read once when it's first shown.
     app.usage.entry(ws.root.clone()).or_insert_with(|| crate::usage::ProjectClock::load(&ws.root));
     let t = Tokens::get(ui.ctx());
-    // The project's details sit on the right, where there's room for them beside a readable
-    // feed; in a narrow window they fold into the top of the feed instead.
-    let beside = ui.available_width() >= SIDE_BESIDE;
-    if beside {
-        egui::Panel::right("project-side")
-            .exact_size(SIDE_W)
-            .resizable(false)
-            .frame(egui::Frame::new().fill(t.canvas).inner_margin(Margin::same(20)))
-            .show(ui, |ui| egui::ScrollArea::vertical().show(ui, |ui| side(app, ui, &ws)));
-    }
-    let waiting = app.open_run().filter(|r| r.is_running()).map(RebuildRun::waiting).unwrap_or_default();
-    egui::CentralPanel::default().frame(egui::Frame::new().fill(t.canvas).inner_margin(chat::PANE_MARGIN)).show(ui, |ui| {
-        let width = ui.available_width();
-        let max_w = width.min(720.0);
-        let pad = ((width - max_w) / 2.0).max(0.0);
-        // The feed gets what the prompt box leaves; the box grows with its text, so its height
-        // is measured each frame and used on the next.
-        let comp_id = ui.id().with("project-composer-h");
-        let comp_h = ui.data(|d| d.get_temp::<f32>(comp_id)).unwrap_or(110.0);
-        let rest = Vec2::new(width, (ui.available_height() - comp_h - chat::COMPOSER_GAP).max(40.0));
-        ui.allocate_ui_with_layout(rest, egui::Layout::top_down(egui::Align::Min), |ui| {
-            ui.set_min_height(rest.y);
-            egui::ScrollArea::vertical().auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
+    let width = ui.available_width();
+    let content_w = (width - 64.0).clamp(240.0, CONTENT_W);
+    let pad = ((width - content_w) / 2.0).max(0.0);
+    ui.add_space(28.0);
+    ui.horizontal(|ui| {
+        ui.add_space(pad);
+        ui.vertical(|ui| {
+            ui.set_width(content_w);
+            header(app, ui, &ws);
+            ui.add_space(22.0);
+            progress(app, ui, &ws);
+            ui.add_space(18.0);
+            tabs(app, ui);
+        });
+    });
+    ui.painter().hline(ui.max_rect().x_range(), ui.cursor().top(), egui::Stroke::new(1.0, t.separator));
+    ui.add_space(1.0);
+    match app.state.site_tab {
+        crate::state::SiteTab::Activity => activity(app, ui, &ws),
+        crate::state::SiteTab::Pages => {
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                ui.add_space(22.0);
                 ui.horizontal(|ui| {
                     ui.add_space(pad);
                     ui.vertical(|ui| {
-                        ui.set_width(max_w);
-                        if !beside {
-                            egui::CollapsingHeader::new(RichText::new(tr("Project details")).font(theme::semibold(theme::BODY)))
-                                .id_salt("project-details")
-                                .icon(widgets::disclosure_icon)
-                                .show(ui, |ui| side(app, ui, &ws));
-                            ui.add_space(chat::MESSAGE_GAP);
-                        }
-                        feed(app, ui, &ws, &waiting);
+                        ui.set_width(content_w);
+                        pages(app, ui, &ws);
+                        ui.add_space(28.0);
                     });
                 });
             });
-        });
-        ui.add_space(chat::COMPOSER_GAP);
-        let r = ui.horizontal(|ui| {
-            ui.add_space(pad);
-            ui.vertical(|ui| composer(app, ui, max_w, &t, waiting.last()));
-        });
-        chat::remember_composer_height(ui, comp_id, comp_h, r.response.rect.height());
-    });
+        }
+    }
 }
 
-fn side(app: &mut CraftApp, ui: &mut Ui, ws: &Workspace) {
+/// The site's name and status, its address (opens the original), and the actions.
+fn header(app: &mut CraftApp, ui: &mut Ui, ws: &Workspace) {
     let t = Tokens::get(ui.ctx());
-    ui.add_space(10.0);
     let m = &ws.manifest;
-    widgets::card(&t).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.horizontal(|ui| {
-            let (rect, _) = ui.allocate_exact_size(Vec2::splat(48.0), egui::Sense::hover());
-            ui.painter().rect_filled(rect, t.radius, t.accent_soft);
-            icons::paint(ui, rect, make::project_icon(m), 24.0, t.accent_ink);
-            ui.vertical(|ui| {
-                ui.add(egui::Label::new(theme::heading(&m.name, theme::CARD)).truncate());
+    ui.horizontal(|ui| {
+        let (rect, _) = ui.allocate_exact_size(Vec2::splat(52.0), egui::Sense::hover());
+        ui.painter().rect_filled(rect, t.radius_lg, t.accent_soft);
+        icons::paint(ui, rect, "globe", 24.0, t.accent_ink);
+        ui.add_space(8.0);
+        ui.vertical(|ui| {
+            ui.horizontal(|ui| {
+                ui.add(egui::Label::new(theme::heading(&m.name, theme::TITLE)).truncate());
+                ui.add_space(4.0);
                 let (label, fg, bg) = make::status_shown(app, ws, &t);
                 widgets::pill(ui, label, fg, bg);
             });
+            if let TargetRef::Website { url } = &m.target
+                && widgets::link(ui, &crate::sidebar::address(&m.target)).on_hover_text(tr("Open the original site in your browser")).clicked()
+            {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+            }
         });
-        ui.add_space(10.0);
-        if !matches!(m.target, TargetRef::None) {
-            widgets::caption(ui, "From");
-            ui.add(egui::Label::new(RichText::new(m.target.label()).color(t.text_dim)).truncate());
-            ui.add_space(6.0);
-        }
-        if !m.stack.is_empty() && !app.beginner() {
-            widgets::caption(ui, "Built with");
-            ui.label(RichText::new(&m.stack).color(t.text_dim));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let more = widgets::secondary(ui, Some("chevron-down"), "More");
+            egui::Popup::menu(&more).show(|ui| crate::manage::menu(app, ui, ws));
+            if widgets::secondary(ui, Some("folder-open"), "Open folder").clicked() {
+                open_folder(app, ws);
+            }
+            if app.running() && widgets::secondary(ui, Some("circle-stop"), "Pause").on_hover_text(tr("Stops the build; carry on any time.")).clicked() {
+                app.pause();
+            }
+            outcome_button(app, ui, ws, 34.0, 12.5);
+        });
+    });
+}
+
+/// Study → Build → Check → Ready across the screen, with how alike the last check found the
+/// site and how long its builds have taken.
+fn progress(app: &CraftApp, ui: &mut Ui, ws: &Workspace) {
+    let t = Tokens::get(ui.ctx());
+    let current = current_step(app, ws);
+    let live = current.is_some_and(|(_, live)| live);
+    let idx = current.and_then(|(c, _)| Step::ALL.iter().position(|s| *s == c));
+    egui::Frame::new().fill(t.card).stroke(egui::Stroke::new(1.0, t.card_border)).corner_radius(t.r_lg()).inner_margin(Margin::symmetric(24, 18)).show(
+        ui,
+        |ui| {
+            ui.set_width(ui.available_width());
+            let stats_w = 220.0;
+            ui.horizontal(|ui| {
+                let steps_w = (ui.available_width() - stats_w - 24.0).max(240.0);
+                let (area, _) = ui.allocate_exact_size(Vec2::new(steps_w, 62.0), egui::Sense::hover());
+                let n = Step::ALL.len();
+                let gap = area.width() / n as f32;
+                for (i, s) in Step::ALL.iter().enumerate() {
+                    let (done, now, here) = match idx {
+                        Some(c) if *s == Step::Done && c == i => (true, false, false),
+                        Some(c) => (i < c, i == c && live, i == c && !live),
+                        None => (false, false, false),
+                    };
+                    let c = egui::pos2(area.left() + gap * (i as f32 + 0.5), area.top() + 15.0);
+                    if i + 1 < n {
+                        let next = egui::pos2(c.x + gap, c.y);
+                        let col = if done { t.accent } else { t.card_border };
+                        ui.painter().line_segment([egui::pos2(c.x + 19.0, c.y), egui::pos2(next.x - 19.0, c.y)], egui::Stroke::new(1.5, col));
+                    }
+                    let marker = egui::Rect::from_center_size(c, Vec2::splat(28.0));
+                    if done {
+                        ui.painter().circle_filled(c, 14.0, t.accent);
+                        icons::paint(ui, marker.shrink(7.0), "check", 14.0, t.on_accent);
+                    } else if now {
+                        ui.painter().circle_filled(c, 14.0, t.accent);
+                        let pulse = (ui.input(|i| i.time) as f32 * 2.5).sin().abs();
+                        ui.painter().circle_stroke(c, 16.0 + pulse * 3.0, egui::Stroke::new(1.0, t.accent.gamma_multiply(0.6 - pulse * 0.4)));
+                        let g = widgets::label_galley(ui, &(i + 1).to_string(), 11.0, t.on_accent);
+                        ui.painter().galley_with_override_text_color(c - g.size() / 2.0, g, t.on_accent);
+                        widgets::animate(ui, widgets::FRAME);
+                    } else if here {
+                        ui.painter().circle(c, 13.5, t.card, egui::Stroke::new(1.5, t.accent));
+                        let g = widgets::label_galley(ui, &(i + 1).to_string(), 11.0, t.accent_ink);
+                        ui.painter().galley_with_override_text_color(c - g.size() / 2.0, g, t.accent_ink);
+                    } else {
+                        ui.painter().circle(c, 13.5, t.card, egui::Stroke::new(1.0, t.field_border));
+                        let g = widgets::label_galley(ui, &(i + 1).to_string(), 11.0, t.text_faint);
+                        ui.painter().galley_with_override_text_color(c - g.size() / 2.0, g, t.text_faint);
+                    }
+                    let (font, col) = if now || here || done { (theme::medium(theme::SMALL), t.text) } else { (theme::medium(theme::SMALL), t.text_faint) };
+                    ui.painter().text(egui::pos2(c.x, c.y + 24.0), egui::Align2::CENTER_TOP, tr(s.label()), font, col);
+                    let state = if now {
+                        tr("Now")
+                    } else if here {
+                        tr("Stopped here")
+                    } else {
+                        String::new()
+                    };
+                    if !state.is_empty() {
+                        ui.painter().text(
+                            egui::pos2(c.x, c.y + 42.0),
+                            egui::Align2::CENTER_TOP,
+                            &state,
+                            egui::FontId::proportional(theme::CAPTION),
+                            t.accent_ink,
+                        );
+                    }
+                    // Painted, so named for screen readers: "Build: Now".
+                    let name = if state.is_empty() {
+                        if done { format!("{}: {}", tr(s.label()), tr("Done")) } else { tr(s.label()) }
+                    } else {
+                        format!("{}: {state}", tr(s.label()))
+                    };
+                    let r = ui.interact(
+                        egui::Rect::from_center_size(egui::pos2(c.x, c.y + 18.0), Vec2::new(gap, 52.0)),
+                        ui.id().with(("step", i)),
+                        egui::Sense::hover(),
+                    );
+                    r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &name));
+                }
+                ui.add_space(24.0);
+                let (rule, _) = ui.allocate_exact_size(Vec2::new(1.0, 52.0), egui::Sense::hover());
+                ui.painter().vline(rule.center().x, rule.y_range(), egui::Stroke::new(1.0, t.separator));
+                ui.add_space(16.0);
+                ui.vertical(|ui| {
+                    let sim = ws.manifest.checks.iter().rev().find_map(|c| c.similarity);
+                    ui.horizontal(|ui| {
+                        let value = sim.map_or_else(|| "—".to_string(), |s| format!("{s:.0}%"));
+                        ui.label(theme::heading(value, theme::TITLE).color(if sim.is_some() { t.text } else { t.text_faint }));
+                        ui.label(RichText::new(tr("alike")).size(theme::SMALL).color(t.text_dim));
+                    });
+                    let (bar, _) = ui.allocate_exact_size(Vec2::new(150.0, 4.0), egui::Sense::hover());
+                    ui.painter().rect_filled(bar, 2.0, t.raised);
+                    if let Some(s) = sim {
+                        let filled = egui::Rect::from_min_size(bar.min, Vec2::new(bar.width() * (s / 100.0).clamp(0.0, 1.0) as f32, bar.height()));
+                        ui.painter().rect_filled(filled, 2.0, t.accent);
+                    }
+                    ui.add_space(4.0);
+                    if let Some(u) = app.usage.get(&ws.root).filter(|u| u.working() || !u.elapsed().is_zero()) {
+                        let line = crate::i18n::trf("{time} building", &[("time", &crate::usage::duration_words(u.elapsed()))]);
+                        ui.label(RichText::new(line).size(theme::CAPTION).color(t.text_faint))
+                            .on_hover_text(crate::usage::explain(&u.saved, "Every build of this site."));
+                        if u.working() {
+                            ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+                        }
+                    }
+                });
+            });
+        },
+    );
+}
+
+/// Activity · Pages, as underlined text tabs.
+fn tabs(app: &mut CraftApp, ui: &mut Ui) {
+    use crate::state::SiteTab;
+    let t = Tokens::get(ui.ctx());
+    let pages = app.facts.pages.len();
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 26.0;
+        let names = [(SiteTab::Activity, tr("Activity")), (SiteTab::Pages, if pages > 0 { format!("{} ({pages})", tr("Pages")) } else { tr("Pages") })];
+        for (tab, name) in names {
+            let on = app.state.site_tab == tab;
+            let g = widgets::label_galley(ui, &name, 13.0, if on { t.text } else { t.text_dim });
+            let (rect, r) = ui.allocate_exact_size(Vec2::new(g.size().x, 32.0), egui::Sense::click());
+            let ink = if on || r.hovered() { t.text } else { t.text_dim };
+            ui.painter().galley_with_override_text_color(egui::pos2(rect.left(), rect.top() + 4.0), g, ink);
+            if on {
+                ui.painter().line_segment([egui::pos2(rect.left(), rect.bottom()), egui::pos2(rect.right(), rect.bottom())], egui::Stroke::new(2.0, t.accent));
+            }
+            widgets::focus_ring(ui, &r, rect);
+            r.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, on, &name));
+            if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                app.state.site_tab = tab;
+            }
         }
     });
-    ui.add_space(14.0);
-    steps(app, ui, ws);
-    ui.add_space(14.0);
+}
+
+/// The builder's activity, and the box to ask for changes under it.
+fn activity(app: &mut CraftApp, ui: &mut Ui, ws: &Workspace) {
+    let t = Tokens::get(ui.ctx());
+    let waiting = app.open_run().filter(|r| r.is_running()).map(RebuildRun::waiting).unwrap_or_default();
+    let width = ui.available_width();
+    let max_w = (width - 64.0).clamp(240.0, FEED_W);
+    let pad = ((width - max_w) / 2.0).max(0.0);
+    // The feed gets what the prompt box leaves; the box grows with its text, so its height is
+    // measured each frame and used on the next.
+    let comp_id = ui.id().with("project-composer-h");
+    let comp_h = ui.data(|d| d.get_temp::<f32>(comp_id)).unwrap_or(110.0);
+    let rest = Vec2::new(width, (ui.available_height() - comp_h - chat::COMPOSER_GAP - 20.0).max(40.0));
+    ui.allocate_ui_with_layout(rest, egui::Layout::top_down(egui::Align::Min), |ui| {
+        ui.set_min_height(rest.y);
+        egui::ScrollArea::vertical().auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
+            ui.add_space(20.0);
+            ui.horizontal(|ui| {
+                ui.add_space(pad);
+                ui.vertical(|ui| {
+                    ui.set_width(max_w);
+                    feed(app, ui, ws, &waiting);
+                });
+            });
+        });
+    });
+    ui.add_space(chat::COMPOSER_GAP);
+    let r = ui.horizontal(|ui| {
+        ui.add_space(pad);
+        ui.vertical(|ui| composer(app, ui, max_w, &t, waiting.last()));
+    });
+    chat::remember_composer_height(ui, comp_id, comp_h, r.response.rect.height());
+}
+
+/// Every page of the site as a card: the original's screenshot, its address, what it is, and how
+/// alike the build's page was at the last check.
+fn pages(app: &mut CraftApp, ui: &mut Ui, ws: &Workspace) {
+    let t = Tokens::get(ui.ctx());
     open_questions(app, ui);
-    asset_line(app, ui, ws);
-    if outcome(app).is_some() {
-        outcome_button(app, ui, ws, 32.0, 12.5);
+    let pages = app.facts.pages.clone();
+    if pages.is_empty() {
+        widgets::empty_state(ui, "layers", "No pages yet", "The pages show here once the study has photographed them.");
+        return;
+    }
+    let check = ws.manifest.checks.iter().rev().find(|c| c.check == CheckResult::WEB_VISUAL && c.similarity.is_some());
+    let good = app.settings.build.good_enough;
+    let ctx = ui.ctx().clone();
+    let gap = 16.0;
+    // A hair less than the room there is, for the cards' borders.
+    let room = ui.available_width() - 4.0;
+    let cols = ((room + gap) / (240.0 + gap)).floor().max(1.0);
+    let card_w = ((room - gap * (cols - 1.0)) / cols).floor();
+    let shot_h = (card_w * 0.62).round();
+    for chunk in pages.chunks(cols as usize) {
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for p in chunk {
+                let likeness = check.and_then(|c| c.pages.iter().find(|l| l.dir == p.dir)).map(|l| l.similarity);
+                let thumb = app.thumb(&ctx, &p.shot);
+                egui::Frame::new().fill(t.card).stroke(egui::Stroke::new(1.0, t.card_border)).corner_radius(t.r_lg()).show(ui, |ui| {
+                    ui.set_width(card_w);
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        page_card(ui, p, &thumb, likeness, Vec2::new(card_w, shot_h), good);
+                    });
+                });
+            }
+        });
+        ui.add_space(gap);
+    }
+}
+
+/// One page's card (`size`: its width, and its picture's height): the original's screenshot, its
+/// address and kind, and how alike it is.
+fn page_card(ui: &mut Ui, p: &SitePage, thumb: &Thumb, likeness: Option<f64>, size: Vec2, good: f64) {
+    let t = Tokens::get(ui.ctx());
+    let (card_w, shot_h) = (size.x, size.y);
+    let (shot, _) = ui.allocate_exact_size(Vec2::new(card_w, shot_h), egui::Sense::hover());
+    let top = egui::CornerRadius { nw: t.radius_lg as u8, ne: t.radius_lg as u8, sw: 0, se: 0 };
+    match thumb {
+        Thumb::Ready(tex) => {
+            let size = tex.size_vec2();
+            let shown = (card_w * size.y / size.x.max(1.0)).max(1.0);
+            let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, (shot_h / shown).min(1.0)));
+            egui::Image::new(tex).uv(uv).corner_radius(top).paint_at(ui, shot);
+        }
+        Thumb::Loading | Thumb::Missing => {
+            ui.painter().rect_filled(shot, top, t.raised);
+            icons::paint(ui, egui::Rect::from_center_size(shot.center(), Vec2::splat(22.0)), "globe", 22.0, t.text_faint);
+        }
+    }
+    ui.painter().hline(shot.x_range(), shot.bottom(), egui::Stroke::new(1.0, t.card_border));
+    egui::Frame::new().inner_margin(Margin::symmetric(14, 12)).show(ui, |ui| {
+        ui.set_width(card_w - 28.0);
+        ui.spacing_mut().item_spacing.y = 4.0;
+        ui.add(egui::Label::new(RichText::new(&p.path).font(theme::medium(theme::SMALL))).truncate()).on_hover_text(&p.path);
+        let (kind, tip) = match &p.kind {
+            PageKind::Page => (tr("Page"), tr("Rebuilt as its own React page and compared with the original.")),
+            PageKind::Listing => (tr("Lists posts"), tr("Its posts come from the database, so it isn't compared in the preview.")),
+            PageKind::Template(name) => (crate::i18n::trf("Post template · {name}", &[("name", name)]), tr("The template every post of this type uses.")),
+        };
+        ui.label(RichText::new(kind).size(theme::CAPTION).color(t.text_faint)).on_hover_text(tip);
         ui.add_space(6.0);
-    }
-    // Pictures of the original: the look the builder matches (websites are photographed for it).
-    if !matches!(m.target, TargetRef::Website { .. }) {
-        let n = app.facts.references;
-        if widgets::secondary(ui, Some("paperclip"), "Add pictures of the original")
-            .on_hover_text(tr("Screenshots of how it should look. The builder opens each one and matches it."))
-            .clicked()
-        {
-            app.pick(crate::Pick::Pictures);
-        }
-        let note = if n == 0 { tr("None yet. Screenshots help it look right.") } else { trf("{n} picture(s) to match.", &[("n", &n.to_string())]) };
-        ui.label(RichText::new(note).color(Tokens::get(ui.ctx()).text_dim).size(theme::SMALL));
-        ui.add_space(8.0);
-    }
-    ui.horizontal_wrapped(|ui| {
-        if widgets::secondary(ui, Some("folder-open"), "Open folder").clicked() {
-            open_folder(app, ws);
-        }
-        if matches!(outcome(app), Some(Outcome::Program))
-            && widgets::secondary(ui, Some("pin"), "Pin this build").on_hover_text(tr("Keep this version in the sidebar to open any time.")).clicked()
-        {
-            app.ask_pin(&ws.root);
-        }
-        crate::manage::buttons(app, ui, ws);
-        if !app.beginner()
-            && widgets::secondary(ui, Some("microscope"), "Open in the workbench").on_hover_text(tr("The full toolset, evidence and logs.")).clicked()
-        {
-            app.state.screen = Screen::Workbench;
+        match likeness {
+            Some(s) => {
+                ui.horizontal(|ui| {
+                    let (bar, _) = ui.allocate_exact_size(Vec2::new(ui.available_width() - 48.0, 4.0), egui::Sense::hover());
+                    ui.painter().rect_filled(bar, 2.0, t.raised);
+                    let col = if s >= good { t.success } else { t.accent };
+                    let filled = egui::Rect::from_min_size(bar.min, Vec2::new(bar.width() * (s / 100.0).clamp(0.0, 1.0) as f32, bar.height()));
+                    ui.painter().rect_filled(filled, 2.0, col);
+                    ui.label(RichText::new(format!("{s:.0}%")).font(theme::medium(theme::SMALL)).color(if s >= good { t.success } else { t.text }));
+                });
+            }
+            None => {
+                let note = if matches!(p.kind, PageKind::Page) { tr("Not compared yet") } else { tr("Not compared") };
+                ui.label(RichText::new(note).size(theme::CAPTION).color(t.text_faint));
+            }
         }
     });
 }
@@ -1074,140 +1295,6 @@ fn open_questions(app: &CraftApp, ui: &mut Ui) {
         ui.label(RichText::new(tr("Answer any of them in a message below.")).size(theme::SMALL).color(t.text_dim));
     });
     ui.add_space(14.0);
-}
-
-fn steps(app: &CraftApp, ui: &mut Ui, ws: &Workspace) {
-    let t = Tokens::get(ui.ctx());
-    let current = current_step(app, ws);
-    let live = current.is_some_and(|(_, live)| live);
-    let idx = current.and_then(|(c, _)| Step::ALL.iter().position(|s| *s == c));
-    widgets::card(&t).inner_margin(Margin::symmetric(16, 14)).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        widgets::caption(ui, "Progress");
-        ui.add_space(8.0);
-        let row_h = 38.0;
-        for (i, s) in Step::ALL.iter().enumerate() {
-            // `here`: where a paused or interrupted build stopped.
-            let (done, now, here) = match idx {
-                Some(c) if *s == Step::Done && c == i => (true, false, false),
-                Some(c) => (i < c, i == c && live, i == c && !live),
-                None => (false, false, false),
-            };
-            let (row, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), row_h), egui::Sense::hover());
-            let marker = egui::Rect::from_min_size(egui::pos2(row.left(), row.center().y - 12.0), Vec2::splat(24.0));
-            // The line to the next step: ink once this step is done, a hairline before that.
-            if i + 1 < Step::ALL.len() {
-                let x = marker.center().x;
-                let col = if done { t.text_dim } else { t.separator };
-                ui.painter().vline(x, marker.bottom()..=row.bottom() + 12.0, egui::Stroke::new(1.0, col));
-            }
-            let number = format!("{:02}", i + 1);
-            let round = marker.width() / 2.0;
-            if done {
-                ui.painter().rect_filled(marker, round, t.text);
-                icons::paint(ui, marker.shrink(5.0), "check", 14.0, t.canvas);
-            } else if now {
-                ui.painter().rect_filled(marker, round, t.accent);
-                let g = widgets::label_galley(ui, &number, 11.0, t.on_accent);
-                ui.painter().galley_with_override_text_color(marker.center() - g.size() / 2.0, g, t.on_accent);
-                let pulse = (ui.input(|i| i.time) as f32 * 2.5).sin().abs();
-                ui.painter().rect_stroke(
-                    marker.expand(2.0 + pulse * 3.0),
-                    round + 2.0 + pulse * 3.0,
-                    egui::Stroke::new(1.0, t.accent.gamma_multiply(0.6 - pulse * 0.4)),
-                    egui::StrokeKind::Outside,
-                );
-                widgets::animate(ui, widgets::FRAME);
-            } else if here {
-                ui.painter().rect(marker, round, t.card, egui::Stroke::new(1.5, t.accent), egui::StrokeKind::Inside);
-                let g = widgets::label_galley(ui, &number, 11.0, t.accent_ink);
-                ui.painter().galley_with_override_text_color(marker.center() - g.size() / 2.0, g, t.accent_ink);
-            } else {
-                ui.painter().rect(marker, round, t.card, egui::Stroke::new(1.0, t.field_border), egui::StrokeKind::Inside);
-                let g = widgets::label_galley(ui, &number, 11.0, t.text_faint);
-                ui.painter().galley_with_override_text_color(marker.center() - g.size() / 2.0, g, t.text_faint);
-            }
-            let x = marker.right() + 12.0;
-            let (font, col) = if now || here {
-                (theme::semibold(theme::SMALL), t.text)
-            } else if done {
-                (theme::medium(theme::SMALL), t.text)
-            } else {
-                (theme::medium(theme::SMALL), t.text_faint)
-            };
-            ui.painter().text(egui::pos2(x, row.center().y), egui::Align2::LEFT_CENTER, tr(s.label()), font, col);
-            // State in words too, so it doesn't rely on colour.
-            let state = if now {
-                tr("Now")
-            } else if here {
-                tr("Stopped here")
-            } else if done {
-                tr("Done")
-            } else {
-                String::new()
-            };
-            // Painted, so named for screen readers: "Build: Now".
-            let name = if state.is_empty() { tr(s.label()) } else { format!("{}: {state}", tr(s.label())) };
-            resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &name));
-            if !state.is_empty() {
-                let ink = if now || here { t.accent_ink } else { t.text_faint };
-                let g = widgets::label_galley(ui, &state, theme::CAPTION, ink);
-                let pos = egui::pos2(row.right() - g.size().x, row.center().y - g.size().y / 2.0);
-                ui.painter().galley_with_override_text_color(pos, g, ink);
-            }
-        }
-        // How long it has worked and what the AI has used, live while it builds.
-        if let Some(u) = app.usage.get(&ws.root).filter(|u| u.working() || !u.elapsed().is_zero()) {
-            ui.add_space(14.0);
-            let tip = || crate::usage::explain(&u.saved, "Every build of this project.");
-            stat_row(ui, "Time spent", &crate::usage::duration_words(u.elapsed()));
-            if u.saved.priced {
-                let cost = crate::usage::cost_stat(&u.saved);
-                stat_row(ui, cost.label, &cost.value).on_hover_text(tip());
-                // Said outright, not only on hover: on a subscription this isn't what they pay.
-                if let Some(note) = cost.note {
-                    ui.add(egui::Label::new(RichText::new(tr(note)).color(Tokens::get(ui.ctx()).text_faint).size(theme::CAPTION)).wrap());
-                }
-            }
-            if u.saved.tokens() > 0 {
-                stat_row(ui, "Tokens", &crate::usage::tokens_short(u.saved.tokens())).on_hover_text(tip());
-            }
-            if u.working() {
-                ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
-            }
-        }
-        if let Some(sim) = ws.manifest.checks.last().and_then(|c| c.similarity) {
-            ui.add_space(14.0);
-            stat_row(ui, "Likeness", &format!("{sim:.0}%"));
-            let (bar, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 4.0), egui::Sense::hover());
-            ui.painter().rect_filled(bar, 2.0, t.separator);
-            let filled = egui::Rect::from_min_size(bar.min, Vec2::new(bar.width() * (sim / 100.0).clamp(0.0, 1.0) as f32, bar.height()));
-            ui.painter().rect_filled(filled, 2.0, t.accent);
-        }
-    });
-}
-
-/// A caption on the left and its value on the right, or the value on a line of its own when the
-/// two would overlap: a right-to-left layout doesn't make room for what's already on the row.
-fn stat_row(ui: &mut Ui, label: &str, value: &str) -> egui::Response {
-    let t = Tokens::get(ui.ctx());
-    let text = RichText::new(value).font(theme::mono(13.0)).color(t.text);
-    let value_width =
-        egui::WidgetText::from(text.clone()).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::FontSelection::Default).size().x;
-    let caption_width = widgets::label_galley(ui, &tr(label), 12.0, t.text_faint).size().x;
-    if caption_width + ui.spacing().item_spacing.x + value_width <= ui.available_width() {
-        ui.horizontal(|ui| {
-            widgets::caption(ui, label);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(text));
-        })
-        .response
-    } else {
-        ui.vertical(|ui| {
-            widgets::caption(ui, label);
-            ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| ui.label(text));
-        })
-        .response
-    }
 }
 
 fn feed(app: &mut CraftApp, ui: &mut Ui, ws: &Workspace, waiting: &[Note]) {

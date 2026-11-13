@@ -206,7 +206,7 @@ impl Default for Settings {
             // Build WP rebuilds the person's own WordPress site: its files are read (for data and
             // features; appearance comes from the rendered pages).
             deep_mode: true,
-            theme: "studio".into(),
+            theme: "studio-light".into(),
             language: String::new(),
             first_run_done: false,
             engines: EngineSettings::default(),

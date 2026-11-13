@@ -1873,16 +1873,16 @@ impl CraftApp {
     pub fn tick(&mut self, ctx: &egui::Context) {
         if !self.started {
             self.started = true;
-            // Advanced mode opens on the workbench, unless a project was open.
-            if !self.beginner() && self.state.screen == Screen::Home {
-                self.state.screen = Screen::Workbench;
-            }
             self.jobs.set_repaint(ctx);
             if !self.headless {
+                // Build WP has one mode, and reads the site's files (Deep).
+                if !self.settings.deep_mode || self.settings.mode != Mode::Beginner {
+                    self.settings.deep_mode = true;
+                    self.settings.mode = Mode::Beginner;
+                    self.settings_changed();
+                }
                 self.refresh_backends();
                 self.refresh_projects();
-                self.refresh_game_engines();
-                self.check_asset_keys();
                 if !self.settings.first_run_done {
                     self.detect_backends();
                 }
@@ -1925,17 +1925,19 @@ impl CraftApp {
         } else if self.runs.any_busy() {
             ctx.request_repaint_after(Duration::from_secs(1));
         }
-        // Dropped pictures go to the prompt box on Make or a project; anything else opens.
+        // Pictures dropped on a site go with the next message; a folder dropped on New rebuild is
+        // the WordPress site.
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect());
         let pictures = !dropped.is_empty() && dropped.iter().all(|p| build_wp_engine::workspace::is_picture(p));
         match self.state.screen {
             Screen::Project if pictures => self.attach(dropped),
-            Screen::Home if pictures => self.add_pictures(dropped),
-            _ => {
-                if let Some(p) = dropped.into_iter().next() {
-                    self.open_path(p);
+            Screen::Home => {
+                if let Some(p) = dropped.into_iter().find(|p| p.is_dir()) {
+                    self.wp.step = 0;
+                    self.pick_wordpress(p);
                 }
             }
+            _ => {}
         }
     }
 
@@ -1959,24 +1961,21 @@ impl CraftApp {
             return;
         }
 
-        if self.beginner() || self.state.screen != Screen::Workbench {
-            egui::Panel::left("app-sidebar")
-                .exact_size(sidebar::width(self, &ctx))
-                .resizable(false)
-                .frame(egui::Frame::new().fill(t.chrome).inner_margin(egui::Margin::symmetric(8, 0)))
-                .show(ui, |ui| guard_ui(ui, "sidebar", |ui| sidebar::show(self, ui)));
-            egui::CentralPanel::default().frame(egui::Frame::new().fill(t.canvas)).show(ui, |ui| {
-                guard_ui(ui, "simple", |ui| match self.state.screen {
-                    Screen::Home | Screen::Workbench => home::show(self, ui),
-                    Screen::Ask => chat::ask_screen(self, ui),
-                    Screen::Project => project::show(self, ui),
-                    Screen::GameFiles => game_files::show(self, ui),
-                })
-            });
-        } else {
-            guard_ui(ui, "workbench", |ui| workbench::show(self, ui));
+        // Two screens: New rebuild (the wizard) and a site, beside the list of sites.
+        if !matches!(self.state.screen, Screen::Home | Screen::Project) {
+            self.state.screen = Screen::Home;
         }
-        palette::show(self, &ctx);
+        egui::Panel::left("app-sidebar")
+            .exact_size(sidebar::width(self, &ctx))
+            .resizable(false)
+            .frame(egui::Frame::new().fill(t.chrome).inner_margin(egui::Margin::symmetric(10, 0)))
+            .show(ui, |ui| guard_ui(ui, "sidebar", |ui| sidebar::show(self, ui)));
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(t.canvas)).show(ui, |ui| {
+            guard_ui(ui, "screen", |ui| match self.state.screen {
+                Screen::Project => project::show(self, ui),
+                _ => home::show(self, ui),
+            })
+        });
         settings_ui::show(self, &ctx);
         home::modals(self, &ctx);
         self.toasts(&ctx);
@@ -2049,24 +2048,25 @@ impl CraftApp {
         }
         let t = theme::Tokens::get(ctx);
         let rect = ctx.content_rect();
+        // Pictures dropped on a site are attached; a folder dropped on New rebuild is the site.
+        let pictures = ctx.input(|i| i.raw.hovered_files.iter().all(|f| f.path.as_deref().is_some_and(build_wp_engine::workspace::is_picture)));
+        let words = match self.state.screen {
+            Screen::Project if pictures => "Drop to attach",
+            Screen::Home => "Drop the WordPress folder",
+            _ => return,
+        };
         let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("drop")));
         painter.rect_filled(rect, 0.0, t.shadow);
         let inner = rect.shrink(40.0);
         painter.rect_stroke(inner, t.radius_lg, egui::Stroke::new(2.0, t.accent), egui::StrokeKind::Inside);
-        // Pictures dropped on Make or a project are attached; anything else opens.
-        let pictures = ctx.input(|i| i.raw.hovered_files.iter().all(|f| f.path.as_deref().is_some_and(build_wp_engine::workspace::is_picture)));
-        let attach = pictures && matches!(self.state.screen, Screen::Home | Screen::Project);
-        let g = theme::heading_galley(&painter, tr(if attach { "Drop to attach" } else { "Drop to open it" }), theme::TITLE, t.text, f32::INFINITY);
+        let g = theme::heading_galley(&painter, tr(words), theme::TITLE, t.text, f32::INFINITY);
         painter.galley(inner.center() - g.size() / 2.0, g, t.text);
     }
 
     /// Keys that work on every screen: Ctrl/⌘ K for the palette, and Esc to close what's on top
     /// (the palette, a dialog, Settings) or go back home.
     fn shortcuts(&mut self, ctx: &egui::Context) {
-        let (palette, esc) = ctx.input_mut(|i| (i.consume_key(egui::Modifiers::COMMAND, egui::Key::K), i.key_pressed(egui::Key::Escape)));
-        if palette {
-            palette::toggle(self);
-        }
+        let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape));
         // Cmd/Ctrl + / − / 0. A zoom saved from outside the range comes back inside it.
         let zoom = ctx.zoom_factor();
         let asked = ctx.input_mut(|i| {

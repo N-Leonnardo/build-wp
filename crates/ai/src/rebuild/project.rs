@@ -110,6 +110,18 @@ pub fn new_project(
 /// What a WordPress rebuild is asked to do when the person types nothing else.
 pub const WORDPRESS_REQUEST: &str = "Rebuild this WordPress site in React, Node and MongoDB: every page, and a template for each example post.";
 
+/// A WordPress project's first name: its folder's, or the nearest one above it that isn't a
+/// generic name (`public`, `htdocs`…), else the site's host. The study renames it to the site's
+/// own title.
+pub fn wordpress_name(root: &Path, target: &TargetRef) -> String {
+    const GENERIC: &[&str] = &["public", "public_html", "htdocs", "www", "html", "wordpress", "wp", "app", "site", "web", "src"];
+    root.ancestors()
+        .take(3)
+        .filter_map(|d| d.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .find(|n| !n.starts_with('.') && !GENERIC.contains(&n.to_ascii_lowercase().as_str()))
+        .unwrap_or_else(|| suggest_name("", target))
+}
+
 /// A WordPress rebuild of the site running at `url`, whose files are in `wp_root`, in `folder`
 /// (missing or empty), built with React, Node and MongoDB. `examples` are the addresses of the
 /// posts each post type's template is made from. A folder that already holds a project is
@@ -138,7 +150,7 @@ pub fn new_wordpress_project(
         examples: examples.iter().map(|e| e.trim().to_string()).filter(|e| !e.is_empty()).collect(),
     };
     let attached = has_project(folder);
-    let mut ws = if attached { Workspace::open(folder)? } else { Workspace::create_at(folder, &suggest_name(request, &target), request, target, None)? };
+    let mut ws = if attached { Workspace::open(folder)? } else { Workspace::create_at(folder, &wordpress_name(wp_root, &target), request, target, None)? };
     if !attached {
         ws.manifest.stack = kinds::WordPressKind::STACK.to_string();
     }
@@ -146,4 +158,17 @@ pub fn new_wordpress_project(
     ws.save()?;
     apply_new_project_fields(&mut ws, attached, None, settings.assets.budget(), false, builder)?;
     Ok((ws, attached))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_wordpress_project_is_named_after_its_folder() {
+        let site = TargetRef::Website { url: "http://localhost:8080/".into() };
+        assert_eq!(wordpress_name(Path::new("/Users/me/Sites/shop"), &site), "shop");
+        assert_eq!(wordpress_name(Path::new("/Users/me/Local Sites/bakery/app/public"), &site), "bakery", "generic folder names are skipped");
+        assert_eq!(wordpress_name(Path::new("/srv/www/html/wordpress"), &site), suggest_name("", &site), "else the site's host");
+    }
 }

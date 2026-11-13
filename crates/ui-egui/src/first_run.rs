@@ -1,5 +1,5 @@
-//! First run: Welcome → Who builds (and answers) → Purpose → Done. Four short screens, all
-//! skippable. Making something needs a builder, so that's what the AI step sets up first.
+//! First run: Welcome → Who builds → Ready. Three short screens, all skippable. Rebuilding needs a
+//! builder, so that's what the middle step sets up.
 
 use crate::i18n::tr;
 use crate::state::FirstRunStep;
@@ -11,6 +11,10 @@ use egui::{Align2, RichText, Ui, Vec2};
 
 pub fn show(app: &mut CraftApp, ui: &mut Ui) {
     let t = Tokens::get(ui.ctx());
+    // The purpose step isn't part of Build WP: a saved one goes straight to Ready.
+    if app.state.first_run == FirstRunStep::Purpose {
+        app.state.first_run = FirstRunStep::Done;
+    }
     let full = ui.max_rect();
     let width = 640.0_f32.min(full.width() - 48.0);
     // A step taller than the window scrolls above the footer, so Continue stays reachable (#231).
@@ -21,23 +25,26 @@ pub fn show(app: &mut CraftApp, ui: &mut Ui) {
             match app.state.first_run {
                 FirstRunStep::Welcome => welcome(app, ui),
                 FirstRunStep::Brain => brain(app, ui, width),
-                FirstRunStep::Purpose => purpose(app, ui, width),
-                FirstRunStep::Done => done(app, ui),
+                FirstRunStep::Purpose | FirstRunStep::Done => done(app, ui),
             }
         });
         ui.add_space(12.0);
     });
-    // Where you are, the ArtCraft way: "02 / 04  AI", plus a progress hairline.
-    let step = app.state.first_run.index();
+    // Where you are: "02 / 03  AI", plus a progress hairline.
+    let step = match app.state.first_run {
+        FirstRunStep::Welcome => 0,
+        FirstRunStep::Brain => 1,
+        FirstRunStep::Purpose | FirstRunStep::Done => 2,
+    };
     let y = full.bottom() - 34.0;
-    let names = ["Welcome", "AI", "Purpose", "Ready"];
-    let label = format!("{:02} / 04   {}", step + 1, tr(names.get(step).copied().unwrap_or_default()));
+    let names = ["Welcome", "AI", "Ready"];
+    let label = format!("{:02} / 03   {}", step + 1, tr(names.get(step).copied().unwrap_or_default()));
     let g = widgets::label_galley(ui, &label, 12.0, t.text_dim);
     ui.painter().galley_with_override_text_color(egui::pos2(full.center().x - g.size().x / 2.0, y - g.size().y / 2.0), g, t.text_dim);
     let track = egui::Rect::from_min_size(egui::pos2(full.left(), full.bottom() - 2.0), Vec2::new(full.width(), 2.0));
     ui.painter().rect_filled(track, 0.0, t.separator);
-    ui.painter().rect_filled(egui::Rect::from_min_size(track.min, Vec2::new(track.width() * (step + 1) as f32 / 4.0, 2.0)), 0.0, t.accent);
-    if step > 0 && step < 3 {
+    ui.painter().rect_filled(egui::Rect::from_min_size(track.min, Vec2::new(track.width() * (step + 1) as f32 / 3.0, 2.0)), 0.0, t.accent);
+    if step == 1 {
         let r = egui::Rect::from_min_size(egui::pos2(full.left() + 24.0, y - 14.0), Vec2::new(120.0, 28.0));
         let resp = ui.interact(r, ui.id().with("fr-back"), egui::Sense::click());
         let g = widgets::label_galley(ui, &tr("← Back"), 12.0, t.text);
@@ -46,43 +53,27 @@ pub fn show(app: &mut CraftApp, ui: &mut Ui) {
         widgets::focus_ring(ui, &resp, r);
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tr("Back")));
         if resp.clicked() {
-            app.state.first_run = match app.state.first_run {
-                FirstRunStep::Purpose => FirstRunStep::Brain,
-                _ => FirstRunStep::Welcome,
-            };
+            app.state.first_run = FirstRunStep::Welcome;
         }
     }
 }
 
 fn welcome(app: &mut CraftApp, ui: &mut Ui) {
     let t = Tokens::get(ui.ctx());
-    ui.add(crate::app_icon(132.0));
-    ui.add_space(20.0);
+    ui.add(crate::app_icon(112.0));
+    ui.add_space(24.0);
     ui.label(theme::heading(tr("Build WP"), theme::TITLE));
     ui.add_space(6.0);
     ui.label(RichText::new(tr("Rebuild your WordPress site in React, Node and MongoDB.")).size(theme::LEAD).color(t.text_dim));
     ui.add_space(36.0);
-    let w = 270.0;
-    ui.horizontal(|ui| {
-        ui.add_space(((ui.available_width() - (w * 2.0 + 16.0)) / 2.0).max(0.0));
-        if choice_card(ui, w, "graduation-cap", "I'm new to this", "Plain words, big buttons, and I'll explain everything.").clicked() {
-            app.settings.mode = Mode::Beginner;
-            app.state.first_run = FirstRunStep::Brain;
-        }
-        ui.add_space(16.0);
-        if choice_card(ui, w, "terminal", "Show me everything", "Every tool as well: a workbench with functions, bytes, references and evidence.").clicked() {
-            app.settings.mode = Mode::Experienced;
-            app.state.first_run = FirstRunStep::Brain;
-        }
-    });
-    ui.add_space(20.0);
-    if widgets::link(ui, "Skip setup").on_hover_text(tr("Start with Simple mode; you can set up AI later in Settings.")).clicked() {
+    if widgets::primary_sized(ui, Some("chevron-right"), "Get started", true, 44.0, 14.0).clicked() {
+        app.settings.mode = Mode::Beginner;
+        app.state.first_run = FirstRunStep::Brain;
+    }
+    ui.add_space(16.0);
+    if widgets::link(ui, "Skip setup").on_hover_text(tr("You can set up the AI later in Settings.")).clicked() {
         app.finish_first_run();
     }
-}
-
-fn choice_card(ui: &mut Ui, w: f32, icon: &str, title: &str, blurb: &str) -> egui::Response {
-    widgets::big_card(ui, Vec2::new(w, 200.0), icon, title, blurb, None)
 }
 
 fn header(ui: &mut Ui, title: &str, sub: &str) {
@@ -95,11 +86,7 @@ fn header(ui: &mut Ui, title: &str, sub: &str) {
 
 fn brain(app: &mut CraftApp, ui: &mut Ui, width: f32) {
     let t = Tokens::get(ui.ctx());
-    header(
-        ui,
-        "Who builds what you make",
-        "A coding agent such as Claude Code builds it, and an AI answers your questions in plain words. Change this any time in Settings → AI.",
-    );
+    header(ui, "Who rebuilds your sites", "A coding agent such as Claude Code does the building. Change this any time in Settings → AI.");
     // Whether something can build yet, in one line: the same rule Make and Start use.
     match app.default_builder() {
         Some(b) => {
@@ -160,10 +147,10 @@ fn brain(app: &mut CraftApp, ui: &mut Ui, width: f32) {
         ui.add_space(8.0);
         // "No AI for now"
         let none_on = app.state.backend.is_none();
-        let r = option_row(ui, "circle-stop", "No AI for now", "The built-in engines still show you everything they find.", none_on);
+        let r = option_row(ui, "circle-stop", "No AI for now", "Set one up later in Settings before you start a rebuild.", none_on);
         if r.clicked() {
             app.choose_backend(None);
-            app.state.first_run = FirstRunStep::Purpose;
+            app.state.first_run = FirstRunStep::Done;
         }
     });
     ui.add_space(16.0);
@@ -173,7 +160,7 @@ fn brain(app: &mut CraftApp, ui: &mut Ui, width: f32) {
             app.detect_backends();
         }
         if widgets::primary(ui, "Continue").clicked() {
-            app.state.first_run = FirstRunStep::Purpose;
+            app.state.first_run = FirstRunStep::Done;
         }
     });
 }
@@ -264,46 +251,6 @@ fn option_row(ui: &mut Ui, icon: &str, title: &str, sub: &str, on: bool) -> egui
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-fn purpose(app: &mut CraftApp, ui: &mut Ui, width: f32) {
-    let t = Tokens::get(ui.ctx());
-    header(ui, "What brings you here?", "One line, in plain words. It stays on this computer and is never sent anywhere.");
-    ui.allocate_ui(Vec2::new(width, 400.0), |ui| {
-        for (p, title, sub) in crate::state::purposes() {
-            let on = app.state.purpose == p;
-            if option_row(ui, purpose_icon(p), title, sub, on).clicked() {
-                app.state.purpose = p;
-            }
-            ui.add_space(6.0);
-        }
-    });
-    ui.add_space(4.0);
-    // Shown, not a hover tip in link colour: a click on it did nothing and read as broken (#71).
-    ui.scope(|ui| {
-        ui.set_max_width(width);
-        ui.label(RichText::new(tr("Why we ask")).size(theme::SMALL).color(t.text_dim).strong());
-        ui.label(RichText::new(tr(
-            "Looking inside software you own or are allowed to examine is normal and often protected (learning, compatibility, security). Saying why helps you keep to it; it stays on this computer.",
-        ))
-        .size(theme::SMALL)
-        .color(t.text_dim));
-    });
-    ui.add_space(14.0);
-    if widgets::primary(ui, "Continue").clicked() {
-        app.state.first_run = FirstRunStep::Done;
-    }
-}
-
-fn purpose_icon(p: build_wp_engine::project::Purpose) -> &'static str {
-    use build_wp_engine::project::Purpose::*;
-    match p {
-        OwnOrAuthorized => "user",
-        Education => "graduation-cap",
-        Interoperability => "link",
-        Security => "shield-check",
-        Preservation => "history",
-    }
-}
-
 fn done(app: &mut CraftApp, ui: &mut Ui) {
     let t = Tokens::get(ui.ctx());
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(72.0), egui::Sense::hover());
@@ -312,10 +259,9 @@ fn done(app: &mut CraftApp, ui: &mut Ui) {
     ui.add_space(18.0);
     ui.label(theme::heading(tr("You're all set"), theme::TITLE));
     ui.add_space(6.0);
-    let brain = app.state.backend.clone().unwrap_or_else(|| tr("the built-in engines"));
     let builds = match app.default_builder() {
-        Some(b) => crate::i18n::trf("{name} builds what you make; answers come from {brain}.", &[("name", &b), ("brain", &brain)]),
-        None => crate::i18n::trf("Answers come from {brain}. To build, set up a coding agent in Settings → AI.", &[("brain", &brain)]),
+        Some(b) => crate::i18n::trf("{name} rebuilds your sites.", &[("name", &b)]),
+        None => tr("To rebuild a site, set up a coding agent in Settings → AI."),
     };
     ui.label(RichText::new(builds).size(theme::BODY).color(t.text_dim));
     ui.add_space(8.0);

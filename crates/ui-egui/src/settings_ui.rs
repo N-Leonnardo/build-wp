@@ -6,7 +6,6 @@ use crate::state::SettingsTab;
 use crate::theme::{self, ThemeKind, Tokens};
 use crate::{CraftApp, Pick, icons, widgets};
 use build_wp_ai::BackendKind;
-use build_wp_engine::Mode;
 use egui::{RichText, Ui, Vec2};
 use std::path::PathBuf;
 
@@ -14,6 +13,10 @@ use std::path::PathBuf;
 pub fn show(app: &mut CraftApp, ctx: &egui::Context) {
     if !app.state.settings_open {
         return;
+    }
+    // Engines and Plugins aren't part of Build WP's settings.
+    if matches!(app.state.settings_tab, SettingsTab::Engines | SettingsTab::Plugins) {
+        app.state.settings_tab = SettingsTab::General;
     }
     let t = Tokens::get(ctx);
     let mut open = true;
@@ -49,10 +52,8 @@ pub fn show(app: &mut CraftApp, ctx: &egui::Context) {
                     ui.set_width(150.0);
                     for (tab, icon, title) in [
                         (SettingsTab::General, "settings", "General"),
-                        (SettingsTab::Engines, "cpu", "Engines"),
                         (SettingsTab::Ai, "bot", "AI"),
                         (SettingsTab::Builds, "hammer", "Builds"),
-                        (SettingsTab::Plugins, "puzzle", "Plugins"),
                         (SettingsTab::Safety, "shield", "Safety"),
                     ] {
                         let on = app.state.settings_tab == tab;
@@ -134,19 +135,14 @@ fn row(ui: &mut Ui, title: &str, sub: &str, add: impl FnOnce(&mut Ui)) {
 }
 
 fn general(app: &mut CraftApp, ui: &mut Ui) {
-    row(ui, "Mode", "Simple: say what you want and it's handled for you. Advanced: every tool, the evidence and the logs.", |ui| {
-        let sel = usize::from(app.settings.mode == Mode::Experienced);
-        if let Some(i) = widgets::segmented(ui, &["Simple", "Advanced"], sel, 30.0) {
-            app.set_mode(if i == 0 { Mode::Beginner } else { Mode::Experienced });
+    row(ui, "Theme", "", |ui| {
+        let sel = usize::from(app.theme_kind() == ThemeKind::Studio);
+        if let Some(i) = widgets::segmented(ui, &["Light", "Dark"], sel, 30.0) {
+            app.settings.theme = ThemeKind::ALL.get(i).copied().unwrap_or_default().id().into();
+            app.settings_changed();
         }
     });
-    let dir = app.settings.projects_dir();
-    row(ui, "New projects go in", &dir.display().to_string(), |ui| {
-        if widgets::secondary(ui, Some("folder-open"), "Change…").clicked() {
-            app.pick(crate::Pick::ProjectsDir);
-        }
-    });
-    row(ui, "Also list projects from", "Folders of projects, and projects started in a folder you picked. Removing one only takes it off the list.", |ui| {
+    row(ui, "Also list sites from", "Folders with rebuilt sites in them. Removing one only takes it off the list.", |ui| {
         if widgets::secondary(ui, Some("plus"), "Add a folder…").clicked() {
             app.pick(crate::Pick::ExtraProjectsDir);
         }
@@ -165,24 +161,6 @@ fn general(app: &mut CraftApp, ui: &mut Ui) {
     if let Some(f) = remove {
         app.remove_project_folder(&f);
     }
-    row(ui, "When a folder you pick has files", "Whether they're the app to edit in place, or material the app starts from beside them.", |ui| {
-        let current = crate::folders::EXISTING_CHOICES.iter().find(|(_, v)| *v == app.settings.existing_files).map_or("Ask each time", |(l, _)| *l);
-        egui::ComboBox::from_id_salt("existing-files").icon(widgets::combo_icon).selected_text(tr(current)).show_ui(ui, |ui| {
-            for (label, value) in crate::folders::EXISTING_CHOICES {
-                if ui.selectable_label(app.settings.existing_files == value, tr(label)).clicked() {
-                    app.settings.existing_files = value;
-                    app.settings_changed();
-                }
-            }
-        });
-    });
-    row(ui, "Theme", "", |ui| {
-        let sel = usize::from(app.theme_kind() == ThemeKind::StudioLight);
-        if let Some(i) = widgets::segmented(ui, &["Studio", "Studio Light"], sel, 30.0) {
-            app.settings.theme = ThemeKind::ALL.get(i).copied().unwrap_or_default().id().into();
-            app.settings_changed();
-        }
-    });
     // A choice of one isn't a choice: the row appears once there's a second language.
     if LANGUAGES.len() > 1 {
         language(app, ui);

@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/wordpress-form.png" alt="Build WP's Rebuild WordPress form: the WordPress folder, the address it runs at, example posts, an optional Application Password, who builds it and where it's saved" width="85%">
+  <img src="docs/images/wordpress-form.png" alt="Build WP's New rebuild wizard: the sites in a sidebar, and the first step asking for the WordPress folder and the address the site runs at" width="85%">
 </p>
 
 - [What it builds](#what-it-builds)
@@ -75,9 +75,27 @@ cargo run --release -p build-wp
 
 The first build takes several minutes. `cargo run -p build-wp` compiles faster and still runs well.
 
-The first time, four short screens ask how you want to work, which AI builds, and why you're
-here; each can be skipped and changed later in Settings. Then the home screen opens on
-**Rebuild WordPress**.
+The first time, three short screens welcome you and ask which AI builds; you can skip them and
+change it later in Settings. Then the app opens on **New rebuild**.
+
+The window has two parts:
+
+- **The sidebar**: **New rebuild**, your rebuilt sites (each with its address and status), and at
+  the bottom the AI that builds and **Settings**.
+- **The main area**: the New rebuild wizard, or the site you opened.
+
+A site's screen shows its name, address and status, with **Open the website**, **Open folder**,
+**Pause** while it builds, and **More** (rename, duplicate, delete). Under them, the four steps
+(Study → Build → Check → Ready) with how alike the rebuild is, then two tabs:
+
+- **Activity**: what the builder is doing, its questions and approvals, each check, and a box to
+  ask for changes.
+- **Pages**: every page with the original's screenshot, what it is (page, page that lists posts,
+  post template) and how alike the rebuilt page is.
+
+<p align="center">
+  <img src="docs/images/site-pages.png" alt="A rebuilt site in Build WP: its header and steps, and the Pages tab with each page's screenshot" width="85%">
+</p>
 
 To use the command line too:
 
@@ -89,26 +107,24 @@ build-wp-cli doctor
 ## Rebuild a site
 
 1. **Start your WordPress site** on this computer.
-2. Open Build WP. On **Rebuild WordPress**:
-   1. **Where is the WordPress site?** A WordPress folder next to the app (in the folder you
-      started it from, or beside it) is found and picked for you. Otherwise press
-      **Choose the folder…**.
-   2. **What address does it open at?** Type the site's address, for example `localhost:8080`.
-   3. **Which post shows how posts look?** Paste the address of one post for each post type (or
-      just its path, like `/hello-world/`) and press **Add**. Skip it to rebuild only the pages.
-   4. **Login (optional).** If the site's content needs a login, make an Application Password in
-      WordPress (Users → Profile → Application Passwords) and enter it with your user name. It's
-      kept in the system keychain and only sent to this site; the AI never sees it.
-   5. **Built by** chooses the AI. **Saved in** shows where the project goes:
-      `build-wp/output/<site>` next to the WordPress folder, unless you choose another folder.
-3. Press **Start**. The project page shows each step, what the agent is doing, and cards when it
+2. Open Build WP and press **New rebuild**. The wizard has three steps:
+   1. **Your site.** A WordPress folder next to the app (in the folder you started it from, or
+      beside it) is found and picked for you. Otherwise press **Choose the folder…**, or drop the
+      folder on the window. Then type the address the site opens at, for example `localhost:8080`.
+   2. **Post templates.** Paste the address of one post for each post type (or just its path,
+      like `/hello-world/`) and press **Add**. Skip it to rebuild only the pages.
+   3. **Review.** Check the folder, address, post templates and where it's saved
+      (`build-wp/output/<site>` next to the WordPress folder, unless you choose another), and
+      which AI builds it. If the site's content needs a login, open **Site login** and enter an
+      Application Password (WordPress → Users → Profile → Application Passwords) with your user
+      name. It's kept in the system keychain and only sent to this site; the AI never sees it.
+3. Press **Start**. The site's screen shows each step, what the agent is doing, and cards when it
    needs you. It asks before running commands such as `npm install`.
 
-Rebuilding reads your site's files, so it needs **Deep mode**. Deep mode is on by default (the switch
-is in the title bar); if it's off, the form offers to turn it on.
+Rebuilding reads your site's files, so Build WP always works in Deep mode.
 
-The other tabs (**Make my own version**, **Work on my project**, **Just look inside**) and the
-**Advanced** workbench (Settings → Mode) are the general tools Build WP inherited from Craft Anything.
+The engine Build WP is built on (Craft Anything) can do more than rebuild WordPress sites; those
+screens aren't in the app, but its tools are still in the command line.
 
 ## Use the command line
 
@@ -211,7 +227,8 @@ The generated app's tests need a MongoDB: `TEST_MONGODB_URI=mongodb://… npm te
 | `crates/wordpress/` | The `wp_*` tools, and `scaffold/`: the React + Node + MongoDB app every rebuild starts from |
 | `crates/ai/src/rebuild/kinds/wordpress.rs` | What the builder is told, and how a WordPress build is checked |
 | `crates/ai/src/rebuild/study.rs` | The study (`study_wordpress`) |
-| `crates/ui-egui/src/wordpress.rs` | The Rebuild WordPress form |
+| `crates/ui-egui/src/wordpress.rs` | The New rebuild wizard |
+| `crates/ui-egui/src/project.rs`, `sidebar.rs`, `theme.rs` | A site's screen, the sidebar of sites, and the look (light by default, one indigo accent) |
 | `apps/build-wp/`, `apps/build-wp-cli/` | The desktop app and the CLI |
 
 [AGENTS.md](AGENTS.md) has the coding rules. The docs in [`docs/`](docs/) describe the engine Build WP is built on.

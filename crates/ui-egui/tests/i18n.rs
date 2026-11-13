@@ -59,17 +59,9 @@ fn chinese_startup_language_menu_and_saved_selection() {
             let (kind, _) = kinds.choose(&translated, &build_wp_engine::workspace::TargetRef::None, false).unwrap();
             assert_eq!(kind.id(), expected, "{initial}: {translated}");
         }
+        // A tool's title is translated too (the command palette isn't in Build WP's UI).
         let title = h.state().engine.registry().get("native_functions_list").unwrap().title;
-        let translated_title = i18n::tr(title);
-        assert_ne!(translated_title, title);
-        h.state_mut().state.settings_open = false;
-        h.state_mut().state.palette.open = true;
-        h.state_mut().state.palette.query = translated_title.clone();
-        h.run_steps(3);
-        h.get_by_label(&translated_title);
-        h.state_mut().state.palette.open = false;
-        h.state_mut().state.settings_open = true;
-        h.run_steps(3);
+        assert_ne!(i18n::tr(title), title);
 
         // Exercise the real ComboBox and selectable row, including the language-change callback.
         h.get_by_value(native).click();

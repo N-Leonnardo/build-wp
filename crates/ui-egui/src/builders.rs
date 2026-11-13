@@ -453,7 +453,7 @@ pub fn need_builder_modal(app: &mut CraftApp, ui: &mut Ui, start: bool, close: &
                         *close = true;
                         if start {
                             app.state.make.ai = Some(b.name.clone());
-                            app.start_make();
+                            app.start_wordpress();
                         } else {
                             app.builder_backend(Some(&b.name));
                         }

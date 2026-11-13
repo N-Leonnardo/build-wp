@@ -1,8 +1,8 @@
-//! Design system: two themes (Studio dark, Studio Light), colour tokens, radii and type.
+//! Design system: two themes (Light, the default, and Dark), colour tokens, radii and type.
 //!
-//! A calm desktop look: neutral graphite (or near-white) surfaces, a slightly darker sidebar,
-//! soft rounded cards and controls, sentence-case DM Sans throughout, and ink-filled main buttons.
-//! Indigo is the app colour for highlights, progress, links and selection.
+//! A modern, minimal look: white surfaces with lots of room, a faintly grey sidebar, hairline
+//! borders, soft rounded cards and controls, sentence-case DM Sans throughout. Indigo is the one
+//! app colour: main buttons, progress, links and selection.
 //! Widgets read [`Tokens::get`] instead of hard-coding colours, so a theme switch applies everywhere.
 //! Confidence has its own fixed palette so "how sure are we" reads the same in both themes.
 
@@ -13,18 +13,18 @@ use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ThemeKind {
-    #[default]
     Studio,
+    #[default]
     StudioLight,
 }
 
 impl ThemeKind {
-    pub const ALL: [ThemeKind; 2] = [ThemeKind::Studio, ThemeKind::StudioLight];
+    pub const ALL: [ThemeKind; 2] = [ThemeKind::StudioLight, ThemeKind::Studio];
 
     pub fn label(self) -> &'static str {
         match self {
-            ThemeKind::Studio => "Studio (dark)",
-            ThemeKind::StudioLight => "Studio Light",
+            ThemeKind::Studio => "Dark",
+            ThemeKind::StudioLight => "Light",
         }
     }
 
@@ -38,8 +38,8 @@ impl ThemeKind {
 
     pub fn from_id(s: &str) -> ThemeKind {
         match s.trim().to_ascii_lowercase().replace(['_', ' '], "-").as_str() {
-            "studio-light" | "light" => ThemeKind::StudioLight,
-            _ => ThemeKind::Studio,
+            "studio" | "dark" => ThemeKind::Studio,
+            _ => ThemeKind::StudioLight,
         }
     }
 }
@@ -83,9 +83,8 @@ pub struct Tokens {
     pub radius_lg: f32,
 }
 
-/// The app colour: getartcraft.com's deep accent (#1659c4). White on it passes WCAG AA; on its
-/// bright accent (#2d81ff, used for hover) it doesn't.
-pub const BRAND: Color32 = Color32::from_rgb(0x16, 0x59, 0xc4);
+/// The app colour: indigo (#4f46e5). White on it passes WCAG AA (6.3:1).
+pub const BRAND: Color32 = Color32::from_rgb(0x4f, 0x46, 0xe5);
 
 pub const SEEN_IT: Color32 = Color32::from_rgb(0x3f, 0xb2, 0x7f);
 pub const WORKED_OUT: Color32 = Color32::from_rgb(0x5b, 0x8d, 0xef);
@@ -109,76 +108,74 @@ pub fn confidence_label(c: Option<Confidence>) -> &'static str {
 impl Tokens {
     pub fn for_kind(kind: ThemeKind) -> Self {
         match kind {
-            // getartcraft.com's dark: warm near-black (#121316), its #101014 for the sidebar, cards
-            // and controls its warm ink (#f2f1ee) laid over the background at 4-15%.
+            // Dark: near-black zinc surfaces, the same indigo.
             ThemeKind::Studio => Tokens {
                 kind,
-                chrome: Color32::from_rgb(0x10, 0x10, 0x14),
-                canvas: Color32::from_rgb(0x12, 0x13, 0x16),
-                card: Color32::from_rgb(0x1b, 0x1c, 0x1f),
-                card_border: Color32::from_rgb(0x34, 0x34, 0x36),
-                raised: Color32::from_rgb(0x22, 0x23, 0x25),
-                field: Color32::from_rgb(0x1b, 0x1c, 0x1f),
-                field_border: Color32::from_rgb(0x6c, 0x6c, 0x6c),
-                hover: Color32::from_rgb(0x22, 0x23, 0x25),
-                pressed: Color32::from_rgb(0x2d, 0x2e, 0x30),
-                text: Color32::from_rgb(0xf2, 0xf1, 0xee),
-                text_dim: Color32::from_rgb(0xb3, 0xb3, 0xb2),
-                text_faint: Color32::from_rgb(0x8d, 0x8d, 0x8d),
-                icon: Color32::from_rgb(0xa8, 0xa8, 0xa6),
+                chrome: Color32::from_rgb(0x11, 0x11, 0x14),
+                canvas: Color32::from_rgb(0x16, 0x16, 0x1a),
+                card: Color32::from_rgb(0x1d, 0x1d, 0x22),
+                card_border: Color32::from_rgb(0x2e, 0x2e, 0x35),
+                raised: Color32::from_rgb(0x24, 0x24, 0x2a),
+                field: Color32::from_rgb(0x1d, 0x1d, 0x22),
+                field_border: Color32::from_rgb(0x6c, 0x6c, 0x76),
+                hover: Color32::from_rgb(0x24, 0x24, 0x2a),
+                pressed: Color32::from_rgb(0x2e, 0x2e, 0x35),
+                text: Color32::from_rgb(0xf4, 0xf4, 0xf5),
+                text_dim: Color32::from_rgb(0xb4, 0xb4, 0xbb),
+                text_faint: Color32::from_rgb(0x90, 0x90, 0x9a),
+                icon: Color32::from_rgb(0xa8, 0xa8, 0xb0),
                 accent: BRAND,
-                accent_hover: Color32::from_rgb(0x2d, 0x81, 0xff),
-                accent_ink: Color32::from_rgb(0x74, 0xaa, 0xff),
-                accent_soft: Color32::from_rgba_unmultiplied(0x2d, 0x81, 0xff, 44),
+                accent_hover: Color32::from_rgb(0x63, 0x66, 0xf1),
+                accent_ink: Color32::from_rgb(0xa5, 0xb4, 0xfc),
+                accent_soft: Color32::from_rgba_unmultiplied(0x81, 0x8c, 0xf8, 40),
                 on_accent: Color32::WHITE,
-                separator: Color32::from_rgb(0x24, 0x25, 0x27),
+                separator: Color32::from_rgb(0x26, 0x26, 0x2c),
                 shadow: Color32::from_black_alpha(120),
-                danger: Color32::from_rgb(0xff, 0x62, 0x59),
+                danger: Color32::from_rgb(0xf8, 0x71, 0x71),
                 warning: BEST_GUESS,
-                success: Color32::from_rgb(0x5b, 0xbf, 0x8f),
-                code_bg: Color32::from_rgb(0x06, 0x06, 0x07),
-                radius_sm: 6.0,
-                radius: 8.0,
-                radius_lg: 12.0,
+                success: Color32::from_rgb(0x4a, 0xde, 0x80),
+                code_bg: Color32::from_rgb(0x0c, 0x0c, 0x0e),
+                radius_sm: 8.0,
+                radius: 10.0,
+                radius_lg: 14.0,
             },
-            // getartcraft.com's light: warm paper (#f2f1ee), its sunken #e9e8e4 for the sidebar,
-            // raised #faf9f7 for cards, ink #101014.
+            // Light, the default: white surfaces, a faintly grey sidebar, hairline borders.
             ThemeKind::StudioLight => Tokens {
                 kind,
-                chrome: Color32::from_rgb(0xe9, 0xe8, 0xe4),
-                canvas: Color32::from_rgb(0xf2, 0xf1, 0xee),
-                card: Color32::from_rgb(0xfa, 0xf9, 0xf7),
-                card_border: Color32::from_rgb(0xce, 0xcd, 0xcb),
-                raised: Color32::from_rgb(0xe9, 0xe8, 0xe4),
-                field: Color32::from_rgb(0xfa, 0xf9, 0xf7),
-                field_border: Color32::from_rgb(0x86, 0x85, 0x85),
-                hover: Color32::from_rgb(0xe4, 0xe4, 0xe1),
-                pressed: Color32::from_rgb(0xdb, 0xda, 0xd8),
-                text: Color32::from_rgb(0x10, 0x10, 0x14),
-                text_dim: Color32::from_rgb(0x3d, 0x3d, 0x40),
-                text_faint: Color32::from_rgb(0x5d, 0x5c, 0x5e),
-                icon: Color32::from_rgb(0x4f, 0x4f, 0x52),
+                chrome: Color32::from_rgb(0xf8, 0xf8, 0xfa),
+                canvas: Color32::WHITE,
+                card: Color32::WHITE,
+                card_border: Color32::from_rgb(0xe7, 0xe7, 0xec),
+                raised: Color32::from_rgb(0xf3, 0xf3, 0xf6),
+                field: Color32::WHITE,
+                field_border: Color32::from_rgb(0x8e, 0x8e, 0x99),
+                hover: Color32::from_rgb(0xf1, 0xf1, 0xf4),
+                pressed: Color32::from_rgb(0xe7, 0xe7, 0xec),
+                text: Color32::from_rgb(0x17, 0x17, 0x1c),
+                text_dim: Color32::from_rgb(0x4b, 0x4b, 0x55),
+                text_faint: Color32::from_rgb(0x67, 0x67, 0x72),
+                icon: Color32::from_rgb(0x5b, 0x5b, 0x66),
                 accent: BRAND,
-                accent_hover: Color32::from_rgb(0x2d, 0x81, 0xff),
-                accent_ink: BRAND,
-                accent_soft: Color32::from_rgba_unmultiplied(0x2d, 0x81, 0xff, 28),
+                accent_hover: Color32::from_rgb(0x63, 0x66, 0xf1),
+                accent_ink: Color32::from_rgb(0x43, 0x38, 0xca),
+                accent_soft: Color32::from_rgba_unmultiplied(0x4f, 0x46, 0xe5, 22),
                 on_accent: Color32::WHITE,
-                separator: Color32::from_rgb(0xdb, 0xda, 0xd8),
-                shadow: Color32::from_black_alpha(20),
-                danger: Color32::from_rgb(0xb3, 0x26, 0x1e),
-                warning: Color32::from_rgb(0x9a, 0x67, 0x00),
-                success: Color32::from_rgb(0x12, 0x75, 0x36),
-                code_bg: Color32::from_rgb(0xe9, 0xe8, 0xe4),
-                radius_sm: 6.0,
-                radius: 8.0,
-                radius_lg: 12.0,
+                separator: Color32::from_rgb(0xee, 0xee, 0xf2),
+                shadow: Color32::from_black_alpha(16),
+                danger: Color32::from_rgb(0xc6, 0x28, 0x28),
+                warning: Color32::from_rgb(0xa1, 0x62, 0x07),
+                success: Color32::from_rgb(0x15, 0x80, 0x3d),
+                code_bg: Color32::from_rgb(0xf4, 0xf4, 0xf6),
+                radius_sm: 8.0,
+                radius: 10.0,
+                radius_lg: 14.0,
             },
         }
     }
 
     /// The tokens of the active theme.
     pub fn get(ctx: &egui::Context) -> Tokens {
-        ctx.data(|d| d.get_temp::<Tokens>(tokens_id())).unwrap_or_else(|| Tokens::for_kind(ThemeKind::Studio))
+        ctx.data(|d| d.get_temp::<Tokens>(tokens_id())).unwrap_or_else(|| Tokens::for_kind(ThemeKind::StudioLight))
     }
 
     pub fn dark(&self) -> bool {
@@ -714,7 +711,7 @@ mod tests {
         for k in ThemeKind::ALL {
             assert_eq!(ThemeKind::from_id(k.id()), k);
         }
-        assert_eq!(ThemeKind::from_id("nonsense"), ThemeKind::Studio);
+        assert_eq!(ThemeKind::from_id("nonsense"), ThemeKind::StudioLight);
     }
 
     /// WCAG 2.x contrast ratio between two opaque colours.
@@ -744,8 +741,7 @@ mod tests {
             // Send's icon on its hover colour (an icon, so 3:1).
             assert!(contrast(t.on_accent, t.accent_hover) >= 3.0, "{k:?} icon on the hover colour: {:.2}", contrast(t.on_accent, t.accent_hover));
             assert!(contrast(t.field_border, t.canvas) >= 3.0, "{k:?} control borders: {:.2}", contrast(t.field_border, t.canvas));
-            // Main buttons are ink-filled with the canvas colour as their label.
-            assert!(contrast(t.canvas, t.text) >= 4.5, "{k:?} main buttons");
+            // Main buttons are filled with the app colour, their label in `on_accent` (above).
             assert_eq!(t.accent, BRAND);
         }
     }

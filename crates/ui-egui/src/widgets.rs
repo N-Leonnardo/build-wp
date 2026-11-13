@@ -160,24 +160,35 @@ pub fn primary_icon(ui: &mut Ui, icon: Option<&str>, label: &str, enabled: bool)
     primary_sized(ui, icon, label, enabled, 32.0, 12.5)
 }
 
-/// The main button at a given height and label size (Simple mode's Start is a big one).
+/// The main button at a given height and label size (Start is a big one): filled with the app
+/// colour.
 pub fn primary_sized(ui: &mut Ui, icon: Option<&str>, label: &str, enabled: bool, height: f32, text: f32) -> Response {
+    primary_button(ui, icon, label, enabled, None, height, text)
+}
+
+/// A main button `width` wide (New rebuild across the sidebar).
+pub fn primary_wide(ui: &mut Ui, icon: Option<&str>, label: &str, width: f32, height: f32, text: f32) -> Response {
+    primary_button(ui, icon, label, true, Some(width), height, text)
+}
+
+fn primary_button(ui: &mut Ui, icon: Option<&str>, label: &str, enabled: bool, width: Option<f32>, height: f32, text: f32) -> Response {
     let t = Tokens::get(ui.ctx());
-    let galley = label_galley(ui, &tr(label), text, t.canvas);
+    let galley = label_galley(ui, &tr(label), text, t.on_accent);
     let icon_w = if icon.is_some() { BUTTON_ICON_W } else { 0.0 };
     let pad = ui.spacing().button_padding;
-    let size = Vec2::new(galley.size().x + icon_w + pad.x * 2.0 + 8.0 + (height - 32.0).max(0.0), (galley.size().y + pad.y * 2.0 + 8.0).max(height));
+    let natural = galley.size().x + icon_w + pad.x * 2.0 + 8.0 + (height - 32.0).max(0.0);
+    let size = Vec2::new(width.unwrap_or(natural).max(natural), (galley.size().y + pad.y * 2.0 + 8.0).max(height));
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let (rect, resp) = ui.allocate_exact_size(size, sense);
     let fill = if !enabled {
         t.pressed
     } else if resp.is_pointer_button_down_on() {
-        theme::mix(t.text, t.canvas, 0.25)
+        theme::mix(t.accent, egui::Color32::BLACK, 0.12)
     } else {
-        theme::mix(t.text, t.canvas, 0.14 * hover_t(ui, &resp))
+        theme::mix(t.accent, t.accent_hover, hover_t(ui, &resp))
     };
     ui.painter().rect_filled(rect, t.radius, fill);
-    let fg = if enabled { t.canvas } else { t.text_faint };
+    let fg = if enabled { t.on_accent } else { t.text_faint };
     button_content(ui, rect, icon, galley, fg, fg);
     focus_ring(ui, &resp, rect);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, tr(label)));

@@ -478,6 +478,17 @@ pub struct UiState {
     /// The Game files screen.
     #[serde(default)]
     pub game: GameFiles,
+    /// The site screen's tab: what the builder is doing, or the pages and how alike each is.
+    #[serde(default)]
+    pub site_tab: SiteTab,
+}
+
+/// The site screen's tabs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SiteTab {
+    #[default]
+    Activity,
+    Pages,
 }
 
 /// The Game files screen: a game's folder, its archives, the one open and its rows.
@@ -582,6 +593,7 @@ impl Default for UiState {
             answers: BTreeMap::new(),
             plugin_form: PluginForm::default(),
             game: GameFiles::default(),
+            site_tab: SiteTab::default(),
         }
     }
 }

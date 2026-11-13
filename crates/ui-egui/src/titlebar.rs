@@ -7,7 +7,6 @@ use crate::i18n::tr;
 use crate::state::Screen;
 use crate::theme::{self, Tokens};
 use crate::{CraftApp, icons, widgets};
-use build_wp_engine::Mode;
 use egui::viewport::ResizeDirection;
 use egui::{RichText, Ui, Vec2};
 
@@ -16,8 +15,6 @@ pub const NATIVE_FRAME: bool = cfg!(target_os = "macos");
 /// Height of the custom title bar. On macOS it matches the system's title bar, so its window
 /// buttons sit centred in it.
 const HEIGHT: f32 = if NATIVE_FRAME { 32.0 } else { 40.0 };
-/// Height of the switches and buttons in the bar.
-const CONTROL: f32 = if NATIVE_FRAME { 26.0 } else { 30.0 };
 /// How close to the window edge the pointer must be to resize.
 const EDGE: f32 = 5.0;
 /// Room left of the app mark for macOS's window buttons.
@@ -153,25 +150,14 @@ pub fn show(app: &mut CraftApp, ui: &mut Ui) {
         // Room for macOS's buttons, kept in full screen too: they slide back in when the pointer
         // reaches the top of the screen, and land there instead of over the app mark.
         ui.add_space(if NATIVE_FRAME { NATIVE_BUTTONS_WIDTH } else { 12.0 } * s);
-        if ui.add(crate::app_icon(22.0 * s).sense(egui::Sense::click())).on_hover_text(tr("Home")).clicked() {
-            app.state.screen = Screen::Home;
+        if ui.add(crate::app_icon(20.0 * s).sense(egui::Sense::click())).on_hover_text(tr("New rebuild")).clicked() {
+            app.new_rebuild();
         }
         ui.label(theme::label_text("Build WP", label(12.0, s)).color(t.text).strong());
-        let in_project = app.state.screen == Screen::Project;
-        let project = if in_project { app.workspace.as_ref().map(|w| w.manifest.name.clone()) } else { app.view.project.clone() };
-        let target = if in_project { None } else { app.view.active_target().map(|t| (t.name.clone(), t.kind)) };
-        if project.is_some() || target.is_some() {
-            rule(ui);
-        }
-        if let Some(p) = project {
-            ui.label(theme::label_text(&p, label(12.0, s)).color(t.text_dim));
-            if target.is_some() {
-                ui.label(RichText::new("/").color(t.text_faint));
-            }
-        }
-        if let Some((name, kind)) = target {
-            icons::show(ui, crate::kind_icon(kind), 14.0 * s, t.icon);
-            ui.add(egui::Label::new(RichText::new(name).font(theme::mono(theme::CAPTION * s)).color(t.text)).truncate()).on_hover_text(tr(kind.plain()));
+        let site = (app.state.screen == Screen::Project).then(|| app.workspace.as_ref().map(|w| w.manifest.name.clone())).flatten();
+        if let Some(name) = site {
+            ui.label(RichText::new("/").color(t.text_faint));
+            ui.add(egui::Label::new(theme::label_text(&name, label(12.0, s)).color(t.text_dim)).truncate());
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
@@ -200,34 +186,11 @@ pub fn show(app: &mut CraftApp, ui: &mut Ui) {
                 }
                 rule(ui);
             }
-            // During first run there is nothing to switch or set yet.
+            // During first run there is nothing to show yet.
             if !app.settings.first_run_done {
                 return;
             }
-            // Simple mode keeps the bar to the essentials: Settings is in the sidebar, the mode
-            // switch and AI picker are in Settings, and the Clean room switch stays in view.
-            if app.beginner() {
-                deep_toggle(app, ui);
-                usage_pill(app, ui);
-                return;
-            }
-            if icons::button(ui, "settings", CONTROL * s, app.state.settings_open, "Settings").clicked() {
-                app.state.settings_open = !app.state.settings_open;
-            }
-            rule(ui);
-            let sel = usize::from(app.mode() == Mode::Experienced);
-            if let Some(i) = widgets::segmented_scaled(ui, &["Simple", "Advanced"], sel, CONTROL - 2.0, 12.0, s) {
-                app.set_mode(if i == 0 { Mode::Beginner } else { Mode::Experienced });
-            }
-            rule(ui);
-            backend_picker(app, ui);
-            deep_toggle(app, ui);
             usage_pill(app, ui);
-            if app.jobs.busy() {
-                let n = app.jobs.running().filter(|j| j.visible).count();
-                ui.add(crate::widgets::Spinner::new().size(14.0 * s).color(t.accent))
-                    .on_hover_text(crate::i18n::trf("{n} job(s) running", &[("n", &n.to_string())]));
-            }
         });
     });
 }
@@ -272,89 +235,4 @@ fn download_pill(ui: &mut Ui, title: &str, fraction: Option<f32>) -> egui::Respo
     widgets::animate(ui, std::time::Duration::from_millis(250));
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, text.clone()));
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
-/// Clean room / Deep switch.
-fn deep_toggle(app: &mut CraftApp, ui: &mut Ui) {
-    let t = Tokens::get(ui.ctx());
-    let deep = app.settings.deep_mode;
-    let missing = app.ghidra_missing();
-    let label = tr(if deep { "Deep" } else { "Clean room" });
-    let s = scale(ui.ctx());
-    let g = widgets::label_galley(ui, &label, self::label(12.0, s), t.text);
-    let size = Vec2::new(g.size().x + 64.0 * s, CONTROL * s);
-    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
-    let fill = if resp.hovered() { t.hover } else { egui::Color32::TRANSPARENT };
-    ui.painter().rect(rect, t.radius, fill, egui::Stroke::new(s, t.card_border), egui::StrokeKind::Inside);
-    let icon_rect = egui::Rect::from_center_size(egui::pos2(rect.left() + 16.0 * s, rect.center().y), Vec2::splat(16.0 * s));
-    let (icon, col) = if deep { ("microscope", t.accent) } else { ("shield-check", t.success) };
-    icons::paint(ui, icon_rect, icon, 15.0 * s, col);
-    ui.painter().galley_with_override_text_color(egui::pos2(rect.left() + 30.0 * s, rect.center().y - g.size().y / 2.0), g, t.text);
-    // The little switch.
-    let sw = egui::Rect::from_center_size(egui::pos2(rect.right() - 18.0 * s, rect.center().y), Vec2::new(22.0, 12.0) * s);
-    let how = ui.ctx().animate_bool(resp.id, deep);
-    ui.painter().rect_filled(sw, 6.0 * s, if deep { t.accent } else { t.pressed });
-    let knob_x = egui::lerp(sw.left() + 6.0 * s..=sw.right() - 6.0 * s, how);
-    ui.painter().circle_filled(egui::pos2(knob_x, sw.center().y), 4.5 * s, egui::Color32::WHITE);
-    widgets::focus_ring(ui, &resp, rect);
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, !deep, tr("Clean room")));
-    let resp = resp.on_hover_ui(|ui| {
-        ui.label(RichText::new(tr("Clean room or Deep")).font(theme::semibold(theme::SMALL)));
-        ui.label(tr(
-            "Clean room: nothing inside the original is read. We work from what you can see: pictures, the page as a visitor sees it, and watching it run.",
-        ));
-        ui.label(tr("Deep: we read its code, files and page source with every tool we have, and with Ghidra when it's installed. Click to switch."));
-        if missing {
-            ui.label(RichText::new(tr("Ghidra isn't installed, so the built-in decompiler stands in. Get it in Settings → Engines.")).color(t.warning));
-        }
-    });
-    if resp.clicked() {
-        app.set_deep(!deep);
-    }
-}
-
-/// AI backend picker: configured brains, "No AI", "Set up…".
-fn backend_picker(app: &mut CraftApp, ui: &mut Ui) {
-    let t = Tokens::get(ui.ctx());
-    let current = format!("{} · {}", tr("AI"), app.state.backend.clone().unwrap_or_else(|| tr("None")));
-    let mut choice: Option<Option<String>> = None;
-    let mut setup = false;
-    ui.scope(|ui| {
-        let s = scale(ui.ctx());
-        let spacing = ui.spacing_mut();
-        spacing.interact_size.y = CONTROL * s;
-        // The box takes its padding from the style, which zooms; keep it the bar's size too.
-        spacing.button_padding *= s;
-        spacing.icon_width *= s;
-        spacing.icon_spacing *= s;
-        egui::ComboBox::from_id_salt("backend-picker")
-            .selected_text(theme::label_text(&current, label(12.0, s)).color(if app.state.backend.is_some() { t.text } else { t.text_dim }))
-            .icon(move |ui, rect, _, _| icons::paint(ui, rect.expand(2.0 * s), "chevron-down", 14.0 * s, Tokens::get(ui.ctx()).icon))
-            .width(190.0 * s)
-            .show_ui(ui, |ui| {
-                for b in &app.backends {
-                    let on = app.state.backend.as_ref() == Some(&b.name);
-                    if ui.selectable_label(on, &b.name).on_hover_text(format!("{:?} · {}", b.kind, b.model)).clicked() {
-                        choice = Some(Some(b.name.clone()));
-                    }
-                }
-                if ui.selectable_label(app.state.backend.is_none(), tr("No AI (built-in engines only)")).clicked() {
-                    choice = Some(None);
-                }
-                ui.separator();
-                if ui.selectable_label(false, tr("Set up a brain…")).clicked() {
-                    setup = true;
-                }
-            })
-            .response
-            .on_hover_text(tr("Which AI answers your questions"));
-    });
-    if let Some(c) = choice {
-        app.choose_backend(c);
-    }
-    if setup {
-        app.state.settings_open = true;
-        app.state.settings_tab = crate::state::SettingsTab::Ai;
-        app.detect_backends();
-    }
 }
