@@ -2,9 +2,6 @@ Build WP app icon (build-wp.svg and every file derived from it in this
 directory: build-wp-1024.png, build-wp.icns, build-wp.ico and
 hicolor/).
 
-This is the raven, the Crafting Apps' shared icon, made by the ArtCraft team. It is NOT covered
-by Build WP's MIT OR Apache-2.0 license. It is used on the same terms as the ArtCraft
-brand assets in docs/brand/LICENSE-brand.txt, which also say what forks and modified versions
-must do: replace it with their own icon.
-
-trace.py is a tool, covered by the repository's MIT OR Apache-2.0 license.
+Build WP's own icon: the words "build" and "wp" on an indigo tile. It is covered by Build WP's
+MIT OR Apache-2.0 license. Its lettering is DM Sans Bold (SIL Open Font License 1.1, see
+assets/fonts/OFL-DMSans.txt), converted to outlines.

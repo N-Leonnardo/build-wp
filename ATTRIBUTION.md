@@ -36,13 +36,9 @@ texts are in the crate's `fonts/` folder.
 
 ## App icon (`assets/app-icon/`)
 
-The raven, the Crafting Apps' shared icon, made by the ArtCraft team; not open source, used on the
-brand terms below. See `assets/app-icon/LICENSE.txt`.
-
-## Brand (`docs/brand/`)
-
-The ArtCraft name, wordmark and logos are trademarks of the ArtCraft Team and are not covered by
-the open-source licence; see `docs/brand/LICENSE-brand.txt`.
+Build WP's own icon: "build" over "wp" on an indigo tile, lettered in DM Sans Bold (OFL, above) and
+converted to outlines. Covered by the repository's MIT OR Apache-2.0 license; see
+`assets/app-icon/LICENSE.txt`.
 
 ## Optional build-time fonts
 
