@@ -489,6 +489,9 @@ pub struct WordPressSource {
     /// other post of its type is shown with; the pages are rebuilt one by one.
     #[serde(default)]
     pub examples: Vec<String>,
+    /// The page URLs the person chose to rebuild; when empty, Build WP rebuilds every page it finds.
+    #[serde(default)]
+    pub selected_pages: Vec<String>,
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -1433,6 +1436,18 @@ pub fn default_projects_dir() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wordpress_selected_pages_round_trip() {
+        let source = WordPressSource {
+            root: "/var/www/site".into(),
+            examples: vec!["https://example.test/hello-world/".into()],
+            selected_pages: vec!["/".into(), "/about/".into(), "/contact/".into()],
+        };
+        let json = serde_json::to_string(&source).unwrap();
+        let back: WordPressSource = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.selected_pages, source.selected_pages);
+    }
 
     #[test]
     fn a_message_takes_picture_files_up_to_20_mb() {

@@ -132,6 +132,7 @@ pub fn new_wordpress_project(
     wp_root: &Path,
     url: &str,
     examples: &[String],
+    selected_pages: &[String],
     folder: &Path,
     request: &str,
     builder: Option<&str>,
@@ -148,6 +149,7 @@ pub fn new_wordpress_project(
     let source = build_wp_engine::workspace::WordPressSource {
         root: wp_root.display().to_string(),
         examples: examples.iter().map(|e| e.trim().to_string()).filter(|e| !e.is_empty()).collect(),
+        selected_pages: selected_pages.iter().map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).collect(),
     };
     let attached = has_project(folder);
     let mut ws = if attached { Workspace::open(folder)? } else { Workspace::create_at(folder, &wordpress_name(wp_root, &target), request, target, None)? };

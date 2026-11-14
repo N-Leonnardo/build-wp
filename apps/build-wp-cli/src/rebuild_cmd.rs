@@ -141,7 +141,7 @@ fn run(cli: &Cli, a: &RebuildArgs) -> Result<bool, ToolError> {
             let folder = build_wp_wordpress::output::check(&folder, Some(&root))?;
             let settings = engine.session().settings.clone();
             let (ws, attached) =
-                rebuild::project::new_wordpress_project(&settings, &root, &a.target, &a.example_post, &folder, &a.request, a.backend.as_deref())?;
+                rebuild::project::new_wordpress_project(&settings, &root, &a.target, &a.example_post, &[], &folder, &a.request, a.backend.as_deref())?;
             engine.session().remember_project(&ws.root)?;
             (ws, rebuild::project::attached_request(attached, &a.request).filter(|m| !m.trim().is_empty()))
         }

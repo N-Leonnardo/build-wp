@@ -933,6 +933,19 @@ pub fn show(app: &mut CraftApp, ui: &mut Ui) {
                 });
             });
         }
+        crate::state::SiteTab::PluginRebuilder => {
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                ui.add_space(22.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(pad);
+                    ui.vertical(|ui| {
+                        ui.set_width(content_w);
+                        plugin_rebuilder(app, ui, &ws);
+                        ui.add_space(28.0);
+                    });
+                });
+            });
+        }
     }
 }
 
@@ -1091,7 +1104,11 @@ fn tabs(app: &mut CraftApp, ui: &mut Ui) {
     let pages = app.facts.pages.len();
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 26.0;
-        let names = [(SiteTab::Activity, tr("Activity")), (SiteTab::Pages, if pages > 0 { format!("{} ({pages})", tr("Pages")) } else { tr("Pages") })];
+        let names = [
+            (SiteTab::Activity, tr("Activity")),
+            (SiteTab::Pages, if pages > 0 { format!("{} ({pages})", tr("Pages")) } else { tr("Pages") }),
+            (SiteTab::PluginRebuilder, tr("Plugin rebuilder")),
+        ];
         for (tab, name) in names {
             let on = app.state.site_tab == tab;
             let g = widgets::label_galley(ui, &name, 13.0, if on { t.text } else { t.text_dim });
@@ -1146,6 +1163,7 @@ fn activity(app: &mut CraftApp, ui: &mut Ui, ws: &Workspace) {
 /// Every page of the site as a card: the original's screenshot, its address, what it is, and how
 /// alike the build's page was at the last check.
 fn pages(app: &mut CraftApp, ui: &mut Ui, ws: &Workspace) {
+    let _ = ws;
     let t = Tokens::get(ui.ctx());
     open_questions(app, ui);
     let pages = app.facts.pages.clone();
@@ -1153,26 +1171,43 @@ fn pages(app: &mut CraftApp, ui: &mut Ui, ws: &Workspace) {
         widgets::empty_state(ui, "layers", "No pages yet", "The pages show here once the study has photographed them.");
         return;
     }
-    let check = ws.manifest.checks.iter().rev().find(|c| c.check == CheckResult::WEB_VISUAL && c.similarity.is_some());
-    let good = app.settings.build.good_enough;
-    let ctx = ui.ctx().clone();
+    let all = pages.iter().map(|p| p.path.clone()).collect::<Vec<_>>();
+    let all_selected = !all.is_empty() && all.iter().all(|path| app.state.page_selection.contains(path));
+    ui.horizontal(|ui| {
+        if widgets::secondary(ui, Some("check-check"), "Select all").clicked() {
+            app.state.page_selection = all.iter().cloned().collect();
+        }
+        if widgets::secondary(ui, Some("x"), "Unselect all").clicked() {
+            app.state.page_selection.clear();
+        }
+        let selected = app.state.page_selection.len();
+        ui.label(RichText::new(crate::i18n::trf("{n} selected", &[("n", &selected.to_string())])).size(theme::SMALL).color(t.text_dim));
+        if all_selected && !all.is_empty() {
+            ui.label(RichText::new(tr("All pages selected")).size(theme::SMALL).color(t.success));
+        }
+    });
+    ui.add_space(14.0);
     let gap = 16.0;
-    // A hair less than the room there is, for the cards' borders.
     let room = ui.available_width() - 4.0;
-    let cols = ((room + gap) / (240.0 + gap)).floor().max(1.0);
-    let card_w = ((room - gap * (cols - 1.0)) / cols).floor();
-    let shot_h = (card_w * 0.62).round();
-    for chunk in pages.chunks(cols as usize) {
+    let cols = ((room + gap) / (260.0 + gap)).floor().max(1.0) as usize;
+    let card_w = ((room - gap * (cols as f32 - 1.0)) / cols as f32).floor();
+    for chunk in pages.chunks(cols) {
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
             for p in chunk {
-                let likeness = check.and_then(|c| c.pages.iter().find(|l| l.dir == p.dir)).map(|l| l.similarity);
-                let thumb = app.thumb(&ctx, &p.shot);
+                let mut on = app.state.page_selection.contains(&p.path);
                 egui::Frame::new().fill(t.card).stroke(egui::Stroke::new(1.0, t.card_border)).corner_radius(t.r_lg()).show(ui, |ui| {
                     ui.set_width(card_w);
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 0.0;
-                        page_card(ui, p, &thumb, likeness, Vec2::new(card_w, shot_h), good);
+                    ui.horizontal(|ui| {
+                        ui.set_min_height(48.0);
+                        if widgets::toggle(ui, &mut on, "").changed() {
+                            if on {
+                                app.state.page_selection.insert(p.path.clone());
+                            } else {
+                                app.state.page_selection.remove(&p.path);
+                            }
+                        }
+                        ui.add(egui::Label::new(RichText::new(&p.path).font(theme::medium(theme::SMALL))).truncate());
                     });
                 });
             }
@@ -1181,54 +1216,35 @@ fn pages(app: &mut CraftApp, ui: &mut Ui, ws: &Workspace) {
     }
 }
 
-/// One page's card (`size`: its width, and its picture's height): the original's screenshot, its
-/// address and kind, and how alike it is.
-fn page_card(ui: &mut Ui, p: &SitePage, thumb: &Thumb, likeness: Option<f64>, size: Vec2, good: f64) {
+fn plugin_rebuilder(app: &mut CraftApp, ui: &mut Ui, _ws: &Workspace) {
     let t = Tokens::get(ui.ctx());
-    let (card_w, shot_h) = (size.x, size.y);
-    let (shot, _) = ui.allocate_exact_size(Vec2::new(card_w, shot_h), egui::Sense::hover());
-    let top = egui::CornerRadius { nw: t.radius_lg as u8, ne: t.radius_lg as u8, sw: 0, se: 0 };
-    match thumb {
-        Thumb::Ready(tex) => {
-            let size = tex.size_vec2();
-            let shown = (card_w * size.y / size.x.max(1.0)).max(1.0);
-            let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, (shot_h / shown).min(1.0)));
-            egui::Image::new(tex).uv(uv).corner_radius(top).paint_at(ui, shot);
-        }
-        Thumb::Loading | Thumb::Missing => {
-            ui.painter().rect_filled(shot, top, t.raised);
-            icons::paint(ui, egui::Rect::from_center_size(shot.center(), Vec2::splat(22.0)), "globe", 22.0, t.text_faint);
-        }
-    }
-    ui.painter().hline(shot.x_range(), shot.bottom(), egui::Stroke::new(1.0, t.card_border));
-    egui::Frame::new().inner_margin(Margin::symmetric(14, 12)).show(ui, |ui| {
-        ui.set_width(card_w - 28.0);
-        ui.spacing_mut().item_spacing.y = 4.0;
-        ui.add(egui::Label::new(RichText::new(&p.path).font(theme::medium(theme::SMALL))).truncate()).on_hover_text(&p.path);
-        let (kind, tip) = match &p.kind {
-            PageKind::Page => (tr("Page"), tr("Rebuilt as its own React page and compared with the original.")),
-            PageKind::Listing => (tr("Lists posts"), tr("Its posts come from the database, so it isn't compared in the preview.")),
-            PageKind::Template(name) => (crate::i18n::trf("Post template · {name}", &[("name", name)]), tr("The template every post of this type uses.")),
-        };
-        ui.label(RichText::new(kind).size(theme::CAPTION).color(t.text_faint)).on_hover_text(tip);
-        ui.add_space(6.0);
-        match likeness {
-            Some(s) => {
-                ui.horizontal(|ui| {
-                    let (bar, _) = ui.allocate_exact_size(Vec2::new(ui.available_width() - 48.0, 4.0), egui::Sense::hover());
-                    ui.painter().rect_filled(bar, 2.0, t.raised);
-                    let col = if s >= good { t.success } else { t.accent };
-                    let filled = egui::Rect::from_min_size(bar.min, Vec2::new(bar.width() * (s / 100.0).clamp(0.0, 1.0) as f32, bar.height()));
-                    ui.painter().rect_filled(filled, 2.0, col);
-                    ui.label(RichText::new(format!("{s:.0}%")).font(theme::medium(theme::SMALL)).color(if s >= good { t.success } else { t.text }));
-                });
-            }
-            None => {
-                let note = if matches!(p.kind, PageKind::Page) { tr("Not compared yet") } else { tr("Not compared") };
-                ui.label(RichText::new(note).size(theme::CAPTION).color(t.text_faint));
-            }
-        }
+    ui.label(theme::heading(tr("Plugin rebuilder"), theme::TITLE));
+    ui.add_space(8.0);
+    ui.horizontal_wrapped(|ui| {
+        icons::show(ui, "triangle-alert", 16.0, t.danger);
+        ui.add(egui::Label::new(
+            RichText::new(tr("If a plugin you currently have is not working properly, please select the plugin's folder and give it a brief explanation, then I want you to look at the plugin and its functionalities and ask questions to the user specially about the data that might be missing."))
+                .size(theme::BODY)
+                .color(t.danger),
+        ).wrap());
     });
+    ui.add_space(16.0);
+    if widgets::secondary(ui, Some("folder-open"), "Select plugin folder").clicked() {
+        app.pick(crate::Pick::PluginFolder);
+    }
+    if let Some(path) = &app.state.plugin_folder {
+        ui.add_space(8.0);
+        ui.label(RichText::new(format!("Selected folder: {}", path.display())).size(theme::SMALL).color(t.text_dim));
+    }
+    ui.add_space(16.0);
+    ui.add(
+        egui::Label::new(
+            RichText::new(tr("Briefly explain the issue and any missing data, then ask the user what information the plugin is expected to read or write."))
+                .size(theme::SMALL)
+                .color(t.text_dim),
+        )
+        .wrap(),
+    );
 }
 
 /// How to see what was made: open the built site, or start the built program.

@@ -246,7 +246,11 @@ fn workspace(slug: &str, name: &str, request: &str, target: TargetRef, status: S
             awaiting_check: false,
             not_working_checks: 0,
             decompiled: false,
-            wordpress: Some(build_wp_engine::workspace::WordPressSource { root: format!("/demo/Sites/{slug}"), examples: Vec::new() }),
+            wordpress: Some(build_wp_engine::workspace::WordPressSource {
+                root: format!("/demo/Sites/{slug}"),
+                examples: Vec::new(),
+                selected_pages: Vec::new(),
+            }),
         },
     }
 }

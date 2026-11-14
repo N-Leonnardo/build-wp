@@ -348,6 +348,8 @@ pub enum Pick {
     WpRoot,
     /// Where a WordPress rebuild goes.
     WpOutput,
+    /// A WordPress plugin folder to inspect for the plugin rebuilder.
+    PluginFolder,
 }
 
 /// One open target, as the UI shows it.
@@ -1185,6 +1187,7 @@ impl CraftApp {
                 Pick::AgentProgram => pollster::block_on(d.set_title(tr("Where is the program?")).pick_file()),
                 Pick::WpRoot => pollster::block_on(d.set_title(tr("Pick the WordPress site's folder")).pick_folder()),
                 Pick::WpOutput => pollster::block_on(d.set_title(tr("Where should the rebuilt site go?")).pick_folder()),
+                Pick::PluginFolder => pollster::block_on(d.set_title(tr("Pick the plugin folder to inspect")).pick_folder()),
                 Pick::Pictures | Pick::Attach => None,
             };
             Ok(Done::Picked { pick, path: handle.map(|h| h.path().to_path_buf()) })
@@ -1771,6 +1774,7 @@ impl CraftApp {
                         }
                         Pick::WpRoot => self.pick_wordpress(path),
                         Pick::WpOutput => self.wp.output = Some(path),
+                        Pick::PluginFolder => self.state.plugin_folder = Some(path),
                         // Several files: these come back as Done::Pictures / Done::ToAttach.
                         Pick::Pictures | Pick::Attach => {}
                     }

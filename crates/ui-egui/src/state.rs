@@ -478,9 +478,15 @@ pub struct UiState {
     /// The Game files screen.
     #[serde(default)]
     pub game: GameFiles,
-    /// The site screen's tab: what the builder is doing, or the pages and how alike each is.
+    /// The site screen's tab: what the builder is doing, the pages and how alike each is, or the plugin rebuilder flow.
     #[serde(default)]
     pub site_tab: SiteTab,
+    /// The set of WordPress page URLs the person decided to rebuild.
+    #[serde(default)]
+    pub page_selection: std::collections::BTreeSet<String>,
+    /// The plugin folder the person picked for the plugin rebuilder flow.
+    #[serde(default)]
+    pub plugin_folder: Option<PathBuf>,
 }
 
 /// The site screen's tabs.
@@ -489,6 +495,7 @@ pub enum SiteTab {
     #[default]
     Activity,
     Pages,
+    PluginRebuilder,
 }
 
 /// The Game files screen: a game's folder, its archives, the one open and its rows.
@@ -594,6 +601,8 @@ impl Default for UiState {
             plugin_form: PluginForm::default(),
             game: GameFiles::default(),
             site_tab: SiteTab::default(),
+            page_selection: std::collections::BTreeSet::new(),
+            plugin_folder: None,
         }
     }
 }

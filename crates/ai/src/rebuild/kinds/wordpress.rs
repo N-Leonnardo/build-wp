@@ -141,6 +141,11 @@ impl TargetKind for WordPressKind {
                 .into(),
         );
         out.push(
+            "Use Tailwind CSS as the primary styling system for the rebuilt site: prefer utilities and design tokens instead of reusing raw WordPress theme class names. \
+             Keep each page's layout faithful to the original, but put the styling in Tailwind so the rebuild stays clean and easy to change."
+                .into(),
+        );
+        out.push(
             "Keep the server's API, the admin portal (app/client/src/admin/), the models and the seed as they are: posts, forms, comments (with their \
              moderation) and members already work through them. A form on a page is <Form formKey=\"…\" /> (components/Form.jsx) with the key from \
              app/content/forms.json. Never copy a password, key or salt from wp-config.php into the project. Leave WooCommerce's shop features out for now."

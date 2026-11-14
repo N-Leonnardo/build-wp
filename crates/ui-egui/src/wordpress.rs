@@ -161,6 +161,7 @@ impl CraftApp {
         let Some(backend) = self.builder_backend(self.state.make.ai.clone().as_deref()) else { return self.need_builder(true) };
         self.wp.password.clear();
         self.wp.started = true;
+        let selected_pages = self.state.page_selection.iter().cloned().collect::<Vec<_>>();
         let (settings, hub, engine, ai) = (self.settings.clone(), self.hub.clone(), self.engine.clone(), self.state.make.ai.clone());
         self.creating = Some(self.jobs.spawn(tr("Create the project"), false, move |_| {
             let output = build_wp_wordpress::output::check(&output, Some(&root)).map_err(|e| e.for_people())?;
@@ -179,7 +180,8 @@ impl CraftApp {
                 engine.session().ext.insert(Arc::new(login));
             }
             let (ws, attached) =
-                rebuild::project::new_wordpress_project(&settings, &root, &site.home(), &examples, &output, "", ai.as_deref()).map_err(|e| e.for_people())?;
+                rebuild::project::new_wordpress_project(&settings, &root, &site.home(), &examples, &selected_pages, &output, "", ai.as_deref())
+                    .map_err(|e| e.for_people())?;
             let request = ws.manifest.request.clone();
             Ok(Done::Created { ws: Box::new(ws), request, backend, pictures: None, attached })
         }));
