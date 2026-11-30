@@ -20,7 +20,12 @@ fn general(mut a: CraftApp) -> CraftApp {
 
 /// A project made for a WordPress site, as Build WP lists them.
 fn as_site(mut ws: build_wp_engine::workspace::Workspace) -> build_wp_engine::workspace::Workspace {
-    ws.manifest.wordpress = Some(build_wp_engine::workspace::WordPressSource { root: "/sites/demo".into(), examples: Vec::new(), selected_pages: Vec::new() });
+    ws.manifest.wordpress = Some(build_wp_engine::workspace::WordPressSource {
+        root: "/sites/demo".into(),
+        examples: Vec::new(),
+        selected_pages: Vec::new(),
+        pages_approved: false,
+    });
     ws.save().unwrap();
     ws
 }

@@ -108,7 +108,7 @@ pub fn new_project(
 }
 
 /// What a WordPress rebuild is asked to do when the person types nothing else.
-pub const WORDPRESS_REQUEST: &str = "Rebuild this WordPress site in React, Node and MongoDB: every page, and a template for each example post.";
+pub const WORDPRESS_REQUEST: &str = "Rebuild the approved pages of this WordPress site in React, Node and MongoDB, and a template for each example post.";
 
 /// A WordPress project's first name: its folder's, or the nearest one above it that isn't a
 /// generic name (`public`, `htdocs`…), else the site's host. The study renames it to the site's
@@ -127,6 +127,7 @@ pub fn wordpress_name(root: &Path, target: &TargetRef) -> String {
 /// posts each post type's template is made from. A folder that already holds a project is
 /// attached instead: it keeps its settings, and its WordPress folder and examples are updated.
 /// Returns the project and whether it was attached.
+#[allow(clippy::too_many_arguments, reason = "Matches the shared WordPress project form and headless creation contract.")]
 pub fn new_wordpress_project(
     settings: &Settings,
     wp_root: &Path,
@@ -150,14 +151,25 @@ pub fn new_wordpress_project(
         root: wp_root.display().to_string(),
         examples: examples.iter().map(|e| e.trim().to_string()).filter(|e| !e.is_empty()).collect(),
         selected_pages: selected_pages.iter().map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).collect(),
+        // The form's initial choices are only a proposal: discovery must precede approval.
+        pages_approved: false,
     };
     let attached = has_project(folder);
     let mut ws = if attached { Workspace::open(folder)? } else { Workspace::create_at(folder, &wordpress_name(wp_root, &target), request, target, None)? };
     if !attached {
         ws.manifest.stack = kinds::WordPressKind::STACK.to_string();
     }
-    ws.manifest.wordpress = Some(source);
-    ws.save()?;
+    // Reattaching the same source does not discard an explicit approval. Changing the source
+    // or the proposed selection requires review again.
+    let mut source = source;
+    if let Some(old) = &ws.manifest.wordpress
+        && old.root == source.root
+        && old.examples == source.examples
+        && old.selected_pages == source.selected_pages
+    {
+        source.pages_approved = old.pages_approved;
+    }
+    ws.set_person(|m| m.wordpress = Some(source))?;
     apply_new_project_fields(&mut ws, attached, None, settings.assets.budget(), false, builder)?;
     Ok((ws, attached))
 }

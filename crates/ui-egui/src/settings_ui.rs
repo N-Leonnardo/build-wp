@@ -165,6 +165,12 @@ fn general(app: &mut CraftApp, ui: &mut Ui) {
     if LANGUAGES.len() > 1 {
         language(app, ui);
     }
+    row(ui, "Start from scratch", "Deletes every project you made. This can't be undone.", |ui| {
+        if widgets::secondary(ui, Some("trash-2"), "Delete all projects…").clicked() {
+            app.state.settings_open = false;
+            app.state.modal = Some(crate::state::Modal::DeleteAll);
+        }
+    });
     row(ui, "Show the welcome again", "Runs the first-run steps next time.", |ui| {
         if widgets::secondary(ui, Some("refresh-cw"), "Reset").clicked() {
             app.settings.first_run_done = false;

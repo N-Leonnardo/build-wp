@@ -87,6 +87,16 @@ names (`git merge-base --is-ancestor <fix> <release tag>`), and check the messag
 
 ## Tests
 
+**A file pick or local list entry was mistaken for a working integration.** Import success requires
+validated normalized output and seed compatibility; account success requires a successful real API
+mutation and persistent reload. Test negative paths, originating-project worker routing and secret
+redaction, not only whether controls render. Page selection must restrict generated fallback routes,
+not merely hide unchecked pages from screenshots.
+
+**Scaffold validation left dependency/build artifacts beside embedded sources.** Exclude
+`node_modules`, `dist`, `target` and `.git` before recursive embedding and test those exclusions;
+otherwise a successful npm build can unexpectedly inflate the next native binary.
+
 **A heartbeat sampled before shutdown raced a successful stop.** A child could write between
 the baseline read and `stop()`, failing the descendant cleanup test even when cleanup worked.
 Probe for exit instead of timing writes: the child holds a file lock the system releases only

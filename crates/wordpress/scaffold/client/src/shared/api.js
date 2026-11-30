@@ -28,6 +28,7 @@ export async function api(path, { method = 'GET', body, signal, form } = {}) {
   const res = await fetch(path, { method, headers, body: payload, signal, credentials: 'same-origin' });
   const isJson = res.headers.get('content-type')?.includes('application/json');
   const data = isJson ? await res.json() : await res.text();
+  if (res.status === 401 && path.startsWith('/api/admin/')) window.dispatchEvent(new Event('bwp:session-expired'));
   if (!res.ok) throw new ApiError(res.status, isJson ? data : { error: String(data).slice(0, 200) });
   return data;
 }

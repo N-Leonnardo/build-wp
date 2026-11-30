@@ -191,6 +191,10 @@ impl CraftApp {
     }
 
     fn start_run_with(&mut self, ws: Workspace, opts: RunOptions) {
+        if self.state.sites.get(&ws.root).is_some_and(|f| f.import.pending || f.pages.pending) {
+            self.toast(tr("Wait for the data import or page approval to finish before starting a build."), true);
+            return;
+        }
         self.preview = None;
         self.state.screen = Screen::Project;
         match self.launch(ws.clone(), opts) {
@@ -226,6 +230,18 @@ impl CraftApp {
             self.load_asked(&ws);
         }
         self.workspace = Some(ws.clone());
+        let pending: Vec<_> = self
+            .state
+            .feed
+            .iter()
+            .filter_map(|item| match item {
+                FeedItem::Ask { request, answer: None } if request.action.as_deref() == Some("wp_pages_select") => Some(request.clone()),
+                _ => None,
+            })
+            .collect();
+        for request in pending {
+            self.page_request(&root, &request);
+        }
         if !self.projects.iter().any(|p| p.root == ws.root) {
             self.projects.insert(0, ws);
         }
@@ -276,6 +292,13 @@ impl CraftApp {
 
     /// Answer a question or approval card. `shown` is what the feed says was answered.
     pub fn answer_request(&mut self, id: &str, answer: Answer, shown: String) {
+        if self.state.feed.iter().any(|item| {
+            matches!(item, FeedItem::Ask { request, answer: None }
+            if request.id == id && request.action.as_deref() == Some("wp_pages_select"))
+        }) {
+            self.state.site_tab = crate::state::SiteTab::Pages;
+            return;
+        }
         let r = match (self.open_run(), &self.workspace) {
             (Some(run), _) => run.answer_as(id, &answer, &shown),
             (None, Some(ws)) => {
@@ -317,7 +340,8 @@ impl CraftApp {
                 }
             }
             // The run saves its usage at each agent turn and when it ends; read it again then.
-            if matches!(e, RunEvent::Ask(_)) {
+            if let RunEvent::Ask(request) = e {
+                self.page_request(root, request);
                 self.asking.insert(root.clone());
                 self.attention = true;
             }
@@ -325,6 +349,9 @@ impl CraftApp {
             match e {
                 RunEvent::Finished { .. } => {
                     self.asking.remove(root);
+                    if let Some(form) = self.state.sites.get_mut(root) {
+                        form.pages.request = None;
+                    }
                     clock.saved_again(root, false);
                     finished.push(root.clone());
                 }
@@ -766,6 +793,9 @@ pub struct Facts {
     pub open_questions: Vec<String>,
     /// A WordPress site's pages, for the Pages tab.
     pub pages: Vec<SitePage>,
+    /// URL discovery is independent of screenshots. Loaded on the facts worker.
+    pub page_routes: Vec<(String, String)>,
+    pub page_request: Option<Request>,
 }
 
 /// One page of a rebuilt WordPress site.
@@ -822,8 +852,25 @@ impl Facts {
             assets: (a.len(), a.iter().fold(0.0, |s, x| s + x.cost_usd)),
             open_questions: build_wp_ai::rebuild::self_check::open_questions(ws).into_iter().map(|u| u.question).collect(),
             pages: site_pages(ws, width),
+            page_routes: discovered_page_urls(ws),
+            page_request: Inbox::new(ws.inbox_dir()).pending().into_iter().find(|r| r.action.as_deref() == Some("wp_pages_select")),
         }
     }
+}
+
+fn discovered_page_urls(ws: &Workspace) -> Vec<(String, String)> {
+    let path = ws.app_dir().join(".build-wp/discovered-routes.json");
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > 32 * 1024 * 1024) {
+        return Vec::new();
+    }
+    let value = std::fs::read(path).ok().and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok()).unwrap_or_default();
+    value["routes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|r| r["role"].as_str() != Some("example"))
+        .filter_map(|r| Some((r["path"].as_str()?.into(), r["url"].as_str()?.into())))
+        .collect()
 }
 
 /// Reading [`Facts`]: whether it's wanted again, the read under way, and when the last began.
@@ -861,6 +908,21 @@ impl CraftApp {
             self.facts_reader.job = None;
         }
         if let Some(f) = facts.filter(|f| self.workspace.as_ref().is_some_and(|w| w.root == f.root)) {
+            let pages = &mut self.state.sites.entry(f.root.clone()).or_default().pages;
+            if pages.request.is_none() {
+                pages.routes = f.page_routes.clone();
+                if pages.resolved.is_none()
+                    && let Some(ws) = &self.workspace
+                {
+                    pages.selected = ws.manifest.wordpress.as_ref().map(|s| s.selected_pages.iter().cloned().collect()).unwrap_or_default();
+                }
+            }
+            if let Some(request) = &f.page_request {
+                self.page_request(&f.root, request);
+                if !self.state.feed.iter().any(|i| matches!(i, FeedItem::Ask { request: r, .. } if r.id == request.id)) {
+                    self.state.feed.push(FeedItem::Ask { request: request.clone(), answer: None });
+                }
+            }
             self.facts = f;
         }
     }
@@ -927,7 +989,21 @@ pub fn show(app: &mut CraftApp, ui: &mut Ui) {
                     ui.add_space(pad);
                     ui.vertical(|ui| {
                         ui.set_width(content_w);
-                        pages(app, ui, &ws);
+                        open_questions(app, ui);
+                        crate::site_controls::pages(app, ui, &ws);
+                        ui.add_space(28.0);
+                    });
+                });
+            });
+        }
+        crate::state::SiteTab::DataAdmins => {
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                ui.add_space(22.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(pad);
+                    ui.vertical(|ui| {
+                        ui.set_width(content_w);
+                        crate::site_controls::data_admins(app, ui, &ws);
                         ui.add_space(28.0);
                     });
                 });
@@ -940,7 +1016,7 @@ pub fn show(app: &mut CraftApp, ui: &mut Ui) {
                     ui.add_space(pad);
                     ui.vertical(|ui| {
                         ui.set_width(content_w);
-                        plugin_rebuilder(app, ui, &ws);
+                        crate::site_controls::plugin(app, ui, &ws);
                         ui.add_space(28.0);
                     });
                 });
@@ -1101,12 +1177,13 @@ fn progress(app: &CraftApp, ui: &mut Ui, ws: &Workspace) {
 fn tabs(app: &mut CraftApp, ui: &mut Ui) {
     use crate::state::SiteTab;
     let t = Tokens::get(ui.ctx());
-    let pages = app.facts.pages.len();
+    let pages = app.workspace.as_ref().and_then(|ws| app.state.sites.get(&ws.root)).map(|f| f.pages.routes.len()).unwrap_or(app.facts.pages.len());
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 26.0;
         let names = [
             (SiteTab::Activity, tr("Activity")),
             (SiteTab::Pages, if pages > 0 { format!("{} ({pages})", tr("Pages")) } else { tr("Pages") }),
+            (SiteTab::DataAdmins, tr("Data & admins")),
             (SiteTab::PluginRebuilder, tr("Plugin rebuilder")),
         ];
         for (tab, name) in names {
@@ -1158,93 +1235,6 @@ fn activity(app: &mut CraftApp, ui: &mut Ui, ws: &Workspace) {
         ui.vertical(|ui| composer(app, ui, max_w, &t, waiting.last()));
     });
     chat::remember_composer_height(ui, comp_id, comp_h, r.response.rect.height());
-}
-
-/// Every page of the site as a card: the original's screenshot, its address, what it is, and how
-/// alike the build's page was at the last check.
-fn pages(app: &mut CraftApp, ui: &mut Ui, ws: &Workspace) {
-    let _ = ws;
-    let t = Tokens::get(ui.ctx());
-    open_questions(app, ui);
-    let pages = app.facts.pages.clone();
-    if pages.is_empty() {
-        widgets::empty_state(ui, "layers", "No pages yet", "The pages show here once the study has photographed them.");
-        return;
-    }
-    let all = pages.iter().map(|p| p.path.clone()).collect::<Vec<_>>();
-    let all_selected = !all.is_empty() && all.iter().all(|path| app.state.page_selection.contains(path));
-    ui.horizontal(|ui| {
-        if widgets::secondary(ui, Some("check-check"), "Select all").clicked() {
-            app.state.page_selection = all.iter().cloned().collect();
-        }
-        if widgets::secondary(ui, Some("x"), "Unselect all").clicked() {
-            app.state.page_selection.clear();
-        }
-        let selected = app.state.page_selection.len();
-        ui.label(RichText::new(crate::i18n::trf("{n} selected", &[("n", &selected.to_string())])).size(theme::SMALL).color(t.text_dim));
-        if all_selected && !all.is_empty() {
-            ui.label(RichText::new(tr("All pages selected")).size(theme::SMALL).color(t.success));
-        }
-    });
-    ui.add_space(14.0);
-    let gap = 16.0;
-    let room = ui.available_width() - 4.0;
-    let cols = ((room + gap) / (260.0 + gap)).floor().max(1.0) as usize;
-    let card_w = ((room - gap * (cols as f32 - 1.0)) / cols as f32).floor();
-    for chunk in pages.chunks(cols) {
-        ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = gap;
-            for p in chunk {
-                let mut on = app.state.page_selection.contains(&p.path);
-                egui::Frame::new().fill(t.card).stroke(egui::Stroke::new(1.0, t.card_border)).corner_radius(t.r_lg()).show(ui, |ui| {
-                    ui.set_width(card_w);
-                    ui.horizontal(|ui| {
-                        ui.set_min_height(48.0);
-                        if widgets::toggle(ui, &mut on, "").changed() {
-                            if on {
-                                app.state.page_selection.insert(p.path.clone());
-                            } else {
-                                app.state.page_selection.remove(&p.path);
-                            }
-                        }
-                        ui.add(egui::Label::new(RichText::new(&p.path).font(theme::medium(theme::SMALL))).truncate());
-                    });
-                });
-            }
-        });
-        ui.add_space(gap);
-    }
-}
-
-fn plugin_rebuilder(app: &mut CraftApp, ui: &mut Ui, _ws: &Workspace) {
-    let t = Tokens::get(ui.ctx());
-    ui.label(theme::heading(tr("Plugin rebuilder"), theme::TITLE));
-    ui.add_space(8.0);
-    ui.horizontal_wrapped(|ui| {
-        icons::show(ui, "triangle-alert", 16.0, t.danger);
-        ui.add(egui::Label::new(
-            RichText::new(tr("If a plugin you currently have is not working properly, please select the plugin's folder and give it a brief explanation, then I want you to look at the plugin and its functionalities and ask questions to the user specially about the data that might be missing."))
-                .size(theme::BODY)
-                .color(t.danger),
-        ).wrap());
-    });
-    ui.add_space(16.0);
-    if widgets::secondary(ui, Some("folder-open"), "Select plugin folder").clicked() {
-        app.pick(crate::Pick::PluginFolder);
-    }
-    if let Some(path) = &app.state.plugin_folder {
-        ui.add_space(8.0);
-        ui.label(RichText::new(format!("Selected folder: {}", path.display())).size(theme::SMALL).color(t.text_dim));
-    }
-    ui.add_space(16.0);
-    ui.add(
-        egui::Label::new(
-            RichText::new(tr("Briefly explain the issue and any missing data, then ask the user what information the plugin is expected to read or write."))
-                .size(theme::SMALL)
-                .color(t.text_dim),
-        )
-        .wrap(),
-    );
 }
 
 /// How to see what was made: open the built site, or start the built program.
@@ -1678,6 +1668,18 @@ fn done_button(app: &mut CraftApp, ui: &mut Ui, ws: &Workspace) {
 
 fn ask_card(app: &mut CraftApp, ui: &mut Ui, r: &Request, answered: Option<&str>) -> Option<(String, Answer, String)> {
     let t = Tokens::get(ui.ctx());
+    if r.action.as_deref() == Some("wp_pages_select") {
+        widgets::card(&t).show(ui, |ui| {
+            ui.label(theme::heading("Page approval required", theme::CARD));
+            ui.label("Choose page URLs in Pages before the build can continue. A generic approval cannot bypass this step.");
+            if let Some(answer) = answered {
+                ui.label(answer);
+            } else if widgets::primary(ui, "Choose pages").clicked() {
+                app.state.site_tab = crate::state::SiteTab::Pages;
+            }
+        });
+        return None;
+    }
     let approval = r.kind == RequestKind::Approval;
     let border = if approval { t.warning } else { t.accent };
     let mut out = None;

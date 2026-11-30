@@ -11,6 +11,9 @@ use std::path::Path;
 
 include!(concat!(env!("OUT_DIR"), "/scaffold_files.rs"));
 
+/// Public Page/home routing allowlist, shipped in the server's existing content/ Docker copy.
+pub const PAGE_SCOPE_FILE: &str = "content/page-scope.json";
+
 /// Values put into the skeleton's text files.
 #[derive(Debug, Clone)]
 pub struct Vars {
@@ -129,12 +132,12 @@ fn page_stub(route: &crate::routes::Route, name: &str) -> String {
     if route.template == "home" {
         // The posts page: its list comes from the database.
         return format!(
-            "import {{ useEffect, useState }} from 'react';\nimport {{ api }} from '../../shared/api.js';\nimport Layout from '../components/Layout.jsx';\nimport Pagination from '../components/Pagination.jsx';\nimport PostList from '../components/PostList.jsx';\n\n{source}// It lists the posts, which come from the database (the API), a page at a time.\nexport default function {name}({{ page = 1 }}) {{\n  const [result, setResult] = useState(null);\n  useEffect(() => {{\n    api(`/api/content?type=post&page=${{page}}`).then(setResult).catch(() => setResult({{ items: [] }}));\n  }}, [page]);\n  return (\n    <Layout>\n      <header className=\"page-header\">\n        <h1 className=\"page-title\">{{{}}}</h1>\n      </header>\n      <PostList items={{result?.items ?? []}} />\n      <Pagination pagination={{result?.pagination}} />\n    </Layout>\n  );\n}}\n",
+            "import {{ useEffect, useState }} from 'react';\nimport {{ api }} from '../../shared/api.js';\nimport Layout from '../components/Layout.jsx';\nimport Pagination from '../components/Pagination.jsx';\nimport PostList from '../components/PostList.jsx';\n\n{source}// It lists the posts, which come from the database (the API), a page at a time.\nexport default function {name}({{ page = 1 }}) {{\n  const [result, setResult] = useState(null);\n  useEffect(() => {{\n    api(`/api/content?type=post&page=${{page}}`).then(setResult).catch(() => setResult({{ items: [] }}));\n  }}, [page]);\n  return (\n    <Layout>\n      <header className=\"mb-8 border-b border-slate-200 pb-6\">\n        <h1 className=\"text-3xl font-semibold tracking-tight text-slate-900\">{{{}}}</h1>\n      </header>\n      <PostList items={{result?.items ?? []}} />\n      <Pagination pagination={{result?.pagination}} />\n    </Layout>\n  );\n}}\n",
             js(&heading)
         );
     }
     format!(
-        "import Layout from '../components/Layout.jsx';\n\n{source}export default function {name}() {{\n  return (\n    <Layout>\n      <article className=\"page type-page status-publish\">\n        <header className=\"entry-header\">\n          <h1 className=\"entry-title\">{{{}}}</h1>\n        </header>\n        <div className=\"entry-content\" />\n      </article>\n    </Layout>\n  );\n}}\n",
+        "import Layout from '../components/Layout.jsx';\n\n{source}export default function {name}() {{\n  return (\n    <Layout>\n      <article className=\"mx-auto max-w-5xl px-4 py-10 sm:px-6 lg:px-8\">\n        <header className=\"mb-8\">\n          <h1 className=\"text-3xl font-semibold tracking-tight text-slate-900 sm:text-4xl\">{{{}}}</h1>\n        </header>\n        <div className=\"space-y-6 text-base leading-7 text-slate-700\" />\n      </article>\n    </Layout>\n  );\n}}\n",
         js(&heading)
     )
 }
@@ -148,10 +151,20 @@ fn template_stub(route: &crate::routes::Route, name: &str) -> String {
     )
 }
 
-/// Write a React page for every page in `routes` (kept when already there), a template for the
-/// first example of each post template, and the two lists the client loads them from
-/// (`client/src/site/pages/index.js` and `client/src/site/templates/site.js`, always rewritten).
+/// Write a React page for every selected page in `routes` (kept when already there), a template
+/// for the first example of each post template, and the client lists (always rewritten).
+/// The version-1 public page scope is always replaced, including for an empty selection. It
+/// describes the supplied filtered routes; it is not evidence that a person approved them.
 pub fn write_pages(out: &Path, routes: &crate::routes::Routes) -> Result<PagesWritten, ToolError> {
+    let scope = serde_json::json!({
+        "version": 1,
+        "pages": routes.pages().map(|route| serde_json::json!({
+            "path": route.path,
+            "paged": route.template == "home",
+        })).collect::<Vec<_>>(),
+    });
+    let scope_bytes = serde_json::to_vec_pretty(&scope).map_err(|e| ToolError::internal(e.to_string()))?;
+    build_wp_platform::fs::write_atomic(&out.join(PAGE_SCOPE_FILE), &scope_bytes)?;
     let mut result = PagesWritten::default();
     let mut taken = std::collections::BTreeSet::new();
     let mut entries = Vec::new();
@@ -175,7 +188,7 @@ pub fn write_pages(out: &Path, routes: &crate::routes::Routes) -> Result<PagesWr
         result.pages.push((route.path.clone(), file));
     }
     let pages_js = format!(
-        "// Written by Build WP from .build-wp/routes.json: every page of the original site, each its own\n// React page loaded when it's visited. Edit the pages themselves; this list is rewritten.\nexport const pages = [\n{}\n];\n",
+        "// Written by Build WP from filtered .build-wp/routes.json: selected pages only, each its own\n// React page loaded when it's visited. Edit the pages themselves; this list is rewritten.\nexport const pages = [\n{}\n];\n",
         entries.join("\n")
     );
     build_wp_platform::fs::write_atomic(&out.join("client/src/site/pages/index.js"), pages_js.as_bytes())?;
@@ -222,12 +235,16 @@ mod tests {
             "server/package.json",
             "server/src/app.js",
             "server/src/lib/resolve.js",
+            "server/src/lib/pageScope.js",
+            "server/test/page-scope.test.js",
             "server/scripts/seed.js",
             "client/package.json",
             "client/index.html",
             "client/admin/index.html",
             "client/src/site/templates/index.js",
             "client/src/admin/App.jsx",
+            "client/src/admin/components/BuildWpLogo.jsx",
+            "ADMIN_TEMPLATE.md",
             "client/src/admin/pages/Comments.jsx",
             "client/src/site/staticPages.js",
             "client/src/site/pages/index.js",
@@ -235,6 +252,7 @@ mod tests {
         ] {
             assert!(all.contains(&must), "{must} missing from {all:?}");
         }
+        assert!(all.iter().all(|file| !file.split('/').any(|part| matches!(part, "node_modules" | "dist" | "target" | ".git"))));
     }
 
     #[test]
@@ -308,6 +326,10 @@ mod tests {
         let about = std::fs::read_to_string(tmp.path().join("client/src/site/pages/AboutUs.jsx")).unwrap();
         assert!(about.contains(r#"{"About \"Us\" {x}"}"#), "the title is a string, never JSX: {about}");
         assert!(about.contains(".build-wp/pages/about-us.html"));
+        assert!(
+            about.contains("sm:text-4xl") && !about.contains("type-page") && !about.contains("entry-title"),
+            "new pages use Tailwind, not WordPress theme selectors"
+        );
         let blog = std::fs::read_to_string(tmp.path().join("client/src/site/pages/Blog.jsx")).unwrap();
         assert!(blog.contains("/api/content?type=post"), "the posts page lists posts from the database");
         let index = std::fs::read_to_string(tmp.path().join("client/src/site/pages/index.js")).unwrap();
@@ -319,5 +341,46 @@ mod tests {
         let again = write_pages(tmp.path(), &routes).unwrap();
         assert!(again.written.is_empty());
         assert_eq!(std::fs::read_to_string(tmp.path().join("client/src/site/pages/AboutUs.jsx")).unwrap(), "changed");
+    }
+
+    #[test]
+    fn public_page_scope_tracks_only_filtered_pages_and_is_always_replaced() {
+        use crate::routes::Role;
+        let tmp = tempfile::tempdir().unwrap();
+        write(tmp.path(), &vars(), false).unwrap();
+        assert!(!tmp.path().join(PAGE_SCOPE_FILE).exists(), "a scaffold without routes retains legacy routing");
+        let routes = crate::routes::finish(
+            "http://localhost:8089/".into(),
+            vec![
+                route("/selected/", "page", Role::Page, "Selected"),
+                route("/?page_id=5&lang=en", "page", Role::Page, "Plain page"),
+                route("/blog/", "home", Role::Page, "Blog"),
+                route("/example/", "single-post", Role::Example, "Example"),
+            ],
+            vec![],
+            vec![],
+        );
+        write_pages(tmp.path(), &routes).unwrap();
+        let scope: serde_json::Value = serde_json::from_slice(&std::fs::read(tmp.path().join(PAGE_SCOPE_FILE)).unwrap()).unwrap();
+        assert_eq!(
+            scope,
+            serde_json::json!({"version": 1, "pages": [
+                {"path": "/?page_id=5&lang=en", "paged": false},
+                {"path": "/blog/", "paged": true},
+                {"path": "/selected/", "paged": false},
+            ]})
+        );
+        let client = std::fs::read_to_string(tmp.path().join("client/src/site/pages/index.js")).unwrap();
+        assert!(client.contains("/?page_id=5&lang=en") && !client.contains("/example/"));
+        assert!(std::fs::read_to_string(tmp.path().join("server/src/lib/resolve.js")).unwrap().contains("allowsPage(scope, rawPath, query)"));
+        assert!(std::fs::read_to_string(tmp.path().join("server/Dockerfile")).unwrap().contains("COPY content ./content"));
+        let mut narrowed = routes.clone();
+        narrowed.routes.retain(|route| route.role == Role::Example);
+        write_pages(tmp.path(), &narrowed).unwrap();
+        let empty: serde_json::Value = serde_json::from_slice(&std::fs::read(tmp.path().join(PAGE_SCOPE_FILE)).unwrap()).unwrap();
+        assert_eq!(empty, serde_json::json!({"version": 1, "pages": []}));
+        // Force-writing the skeleton must not replace the active selection with a default.
+        write(tmp.path(), &vars(), true).unwrap();
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&std::fs::read(tmp.path().join(PAGE_SCOPE_FILE)).unwrap()).unwrap(), empty);
     }
 }

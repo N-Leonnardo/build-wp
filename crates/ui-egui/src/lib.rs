@@ -37,6 +37,7 @@ pub mod report;
 pub mod schema_form;
 pub mod settings_ui;
 pub mod sidebar;
+pub mod site_controls;
 pub mod slash;
 pub mod state;
 pub mod theme;
@@ -197,6 +198,13 @@ pub enum Done {
         pick: Pick,
         path: Option<PathBuf>,
     },
+    /// Picker completion bound to the project (or wizard) that opened it.
+    SitePicked {
+        pick: Pick,
+        project: Option<PathBuf>,
+        path: Option<PathBuf>,
+    },
+    Site(site_controls::SiteDone),
     /// Pictures of the original were chosen (empty when the dialog was cancelled).
     Pictures(Vec<PathBuf>),
     /// Pictures for the next message were chosen.
@@ -273,6 +281,14 @@ pub enum Done {
         /// The folder already held a project: the request is its follow-up, not a new project's.
         attached: bool,
     },
+    /// WordPress content was imported on the creation worker, before starting study.
+    WpCreated {
+        ws: Box<build_wp_engine::workspace::Workspace>,
+        request: String,
+        backend: String,
+        attached: bool,
+        imported: Option<Value>,
+    },
     /// A message's pictures were copied into its project (see `CraftApp::deliver`).
     Attached {
         root: PathBuf,
@@ -348,6 +364,8 @@ pub enum Pick {
     WpRoot,
     /// Where a WordPress rebuild goes.
     WpOutput,
+    /// Optional JSON content export, for the current project or the new-site wizard.
+    WpImport,
     /// A WordPress plugin folder to inspect for the plugin rebuilder.
     PluginFolder,
 }
@@ -444,6 +462,8 @@ pub struct Prefs {
     /// What was typed in each project's box and not sent yet, by project folder.
     #[serde(default)]
     pub unsent: std::collections::BTreeMap<PathBuf, String>,
+    /// Non-secret plugin drafts, scoped to their project. Runtime account/import fields skip serde.
+    pub sites: std::collections::BTreeMap<PathBuf, site_controls::SiteForm>,
 }
 
 pub const PREFS_KEY: &str = "build-wp-ui";
@@ -741,6 +761,7 @@ impl CraftApp {
             self.state.make = d;
         }
         self.state.unsent = p.unsent.into_iter().map(|(root, text)| (root, (text, Vec::new()))).collect();
+        self.state.sites = p.sites;
         // Back to the project that was open, with its conversation, if it's still there.
         if let Some(ws) = p.last_project.and_then(|root| build_wp_engine::workspace::Workspace::open(&root).ok()) {
             self.open_workspace(ws);
@@ -760,6 +781,7 @@ impl CraftApp {
         Prefs {
             make,
             unsent,
+            sites: self.state.sites.clone(),
             sidebar_folded: self.state.sidebar_folded,
             pins_collapsed: self.state.pins_collapsed,
             purpose: self.state.purpose,
@@ -1063,6 +1085,7 @@ impl CraftApp {
                 self.pin_done(tool, r)
             }
             ("project_rename" | "project_duplicate" | "project_delete", r) => self.managed(tool, r),
+            ("projects_delete_all", r) => self.deleted_all(r),
             // The tool changed the session's plugin list; take it, so saving settings keeps it.
             ("plugins_add" | "plugins_remove", Ok(_)) => {
                 if let Some(s) = self.engine.try_session() {
@@ -1161,6 +1184,7 @@ impl CraftApp {
         if self.headless {
             return;
         }
+        let project = if self.state.screen == Screen::Project { self.workspace.as_ref().map(|w| w.root.clone()) } else { None };
         #[cfg(not(target_arch = "wasm32"))]
         let suggested = game_files::suggested_name(self);
         #[cfg(not(target_arch = "wasm32"))]
@@ -1187,9 +1211,13 @@ impl CraftApp {
                 Pick::AgentProgram => pollster::block_on(d.set_title(tr("Where is the program?")).pick_file()),
                 Pick::WpRoot => pollster::block_on(d.set_title(tr("Pick the WordPress site's folder")).pick_folder()),
                 Pick::WpOutput => pollster::block_on(d.set_title(tr("Where should the rebuilt site go?")).pick_folder()),
+                Pick::WpImport => pollster::block_on(d.set_title(tr("Select the WordPress export JSON")).add_filter("JSON export", &["json"]).pick_file()),
                 Pick::PluginFolder => pollster::block_on(d.set_title(tr("Pick the plugin folder to inspect")).pick_folder()),
                 Pick::Pictures | Pick::Attach => None,
             };
+            if matches!(pick, Pick::WpImport | Pick::PluginFolder) {
+                return Ok(Done::SitePicked { pick, project, path: handle.map(|h| h.path().to_path_buf()) });
+            }
             Ok(Done::Picked { pick, path: handle.map(|h| h.path().to_path_buf()) })
         });
     }
@@ -1520,7 +1548,8 @@ impl CraftApp {
         if self.saving == Some(job) {
             self.saving = None;
         }
-        if self.creating == Some(job) {
+        let creating = self.creating == Some(job);
+        if creating {
             self.creating = None;
         }
         if self.server_form.connecting.as_ref().is_some_and(|(id, ..)| *id == job) {
@@ -1530,6 +1559,9 @@ impl CraftApp {
         let done = match done.result {
             Ok(d) => d,
             Err(e) => {
+                if creating {
+                    self.wp.started = false;
+                }
                 if let Some(agent) = checked_agent {
                     self.agent_connections.insert(agent, Some(Err(e.clone())));
                 }
@@ -1549,6 +1581,20 @@ impl CraftApp {
         };
         match done {
             Done::Nothing => {}
+            Done::Site(done) => self.site_done(done),
+            Done::SitePicked { pick, project, path } => {
+                if let Some(path) = path {
+                    match pick {
+                        Pick::WpImport => self.preview_wp_import(project, path),
+                        Pick::PluginFolder => {
+                            if let Some(root) = project {
+                                self.state.sites.entry(root).or_default().plugin_folder = Some(path);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
             Done::Projects(mut p) => {
                 if let Some(ws) = &self.workspace
                     && !p.iter().any(|w| w.root == ws.root)
@@ -1561,6 +1607,17 @@ impl CraftApp {
             Done::Facts(f) => self.facts_read(job, Some(f)),
             Done::PicturesAdded(added) => self.pictures_added(added),
             Done::Created { ws, request, backend, pictures, attached } => self.created(*ws, request, backend, pictures, attached),
+            Done::WpCreated { ws, request, backend, attached, imported } => {
+                if let Some(summary) = imported {
+                    self.state.sites.entry(ws.root.clone()).or_default().import = site_controls::ImportDraft {
+                        path: Some(ws.app_dir().join(".build-wp/import.json")),
+                        summary: Some(summary),
+                        applied: true,
+                        ..Default::default()
+                    };
+                }
+                self.created(*ws, request, backend, None, attached);
+            }
             Done::Thumb { path, image } => self.thumb_ready(path, image),
             Done::Preview { path, image } => self.preview_ready(path, image),
             Done::Tool { tool, params, route, result } => self.tool_done(tool, params, route, result),
@@ -1774,7 +1831,8 @@ impl CraftApp {
                         }
                         Pick::WpRoot => self.pick_wordpress(path),
                         Pick::WpOutput => self.wp.output = Some(path),
-                        Pick::PluginFolder => self.state.plugin_folder = Some(path),
+                        // Project-bound dialogs return SitePicked, never the active project's state.
+                        Pick::WpImport | Pick::PluginFolder => {}
                         // Several files: these come back as Done::Pictures / Done::ToAttach.
                         Pick::Pictures | Pick::Attach => {}
                     }

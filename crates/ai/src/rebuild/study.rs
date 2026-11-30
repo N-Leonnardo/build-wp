@@ -35,6 +35,15 @@ impl Worker {
     /// server isn't handed this computer's targets, so opening (and hashing) it here helps nothing.
     /// `deep`: this run's mode, the same read that decided its capture is usable.
     pub(super) fn reopen_target(&mut self, ws: &mut Workspace, kind: &dyn TargetKind, remote: bool, deep: bool) -> Result<(), ToolError> {
+        validate_wordpress_kind(ws, kind)?;
+        if kind.id() == kinds::WordPressKind::ID && ws.manifest.wordpress.is_none() {
+            return Err(ToolError::invalid("Set the WordPress source folder before discovering and approving pages."));
+        }
+        // Even a resumed/only-check run must rediscover and pass the page gate. Kept builder
+        // history and capture_deep are not evidence of human page approval.
+        if ws.manifest.wordpress.is_some() {
+            return self.study(ws, kind, deep);
+        }
         if remote {
             return Ok(());
         }
@@ -55,6 +64,10 @@ impl Worker {
     /// Look at the target before the first build. `deep` is this run's mode, fixed at its start:
     /// the notes and the capture's recorded mode both come from it.
     pub(super) fn study(&mut self, ws: &mut Workspace, kind: &dyn TargetKind, deep: bool) -> Result<(), ToolError> {
+        validate_wordpress_kind(ws, kind)?;
+        if kind.id() == kinds::WordPressKind::ID && ws.manifest.wordpress.is_none() {
+            return Err(ToolError::invalid("Set the WordPress source folder before discovering and approving pages."));
+        }
         // The capture about to be written belongs to this run's mode. Clear the old record first:
         // a study that fails partway must not leave a capture a later run trusts.
         ws.manifest.capture_deep = None;
@@ -63,6 +76,18 @@ impl Worker {
             remove_deep_only(&ws.capture_dir())?;
         }
         match ws.manifest.target.clone() {
+            TargetRef::Website { url } if ws.manifest.wordpress.is_some() => {
+                let wp = ws.manifest.wordpress.clone().ok_or_else(|| ToolError::invalid("No WordPress source."))?;
+                let widths = self.engine.session().settings.build.widths();
+                self.study_wordpress(ws, &url, &wp, &widths)?;
+                // Deep runtime notes must also stay within the approved pages.
+                if deep {
+                    let start = kinds::wordpress::selected_routes(ws)?.first().and_then(|r| r.get("url")).and_then(Value::as_str).map(str::to_string);
+                    if let Some(start) = start {
+                        self.how_it_works(ws, &start)?;
+                    }
+                }
+            }
             TargetRef::Website { url } => {
                 self.step(ws, Step::Study, Status::Inspecting, &format!("Opening {url} in a private browser…"))?;
                 self.call("web_site_open", json!({"url": url}))?;
@@ -85,10 +110,7 @@ impl Worker {
                         self.step(ws, Step::Study, Status::Inspecting, &format!("Couldn't open its menus and pop-ups at {width} px: {}", e.message))?;
                     }
                 }
-                match ws.manifest.wordpress.clone() {
-                    Some(wp) => self.study_wordpress(ws, &url, &wp, &widths)?,
-                    None => self.capture_routes(ws, &url, &widths)?,
-                }
+                self.capture_routes(ws, &url, &widths)?;
                 if deep {
                     self.how_it_works(ws, &url)?;
                 }
@@ -255,12 +277,12 @@ impl Worker {
         let found = read(&capture).unwrap_or(Value::Null);
         let max = self.engine.session().settings.build.max_pages.min(kinds::website::MAX_ROUTES);
         let picked = kinds::website::pick_routes(&found, start, max);
-        let mut kept = self.capture_pages(ws, &picked, widths)?;
+        let mut kept = self.capture_pages(ws, &picked, widths)?.0;
         // One level deeper: pages linked from the ones just captured, while there's room.
         if kept.len() < max && !kept.is_empty() {
             let captures: Vec<Value> = kept.iter().filter_map(|r| read(&capture.join("routes").join(&r.slug))).collect();
             let deeper = kinds::website::pick_deeper_routes(&captures, start, &kept, max - kept.len());
-            kept.extend(self.capture_pages(ws, &deeper, widths)?);
+            kept.extend(self.capture_pages(ws, &deeper, widths)?.0);
         }
         if !kept.is_empty() {
             let json = serde_json::to_vec_pretty(&kept).map_err(|e| ToolError::internal(e.to_string()))?;
@@ -286,10 +308,57 @@ impl Worker {
         self.step(ws, Step::Study, Status::Inspecting, "Reading what its theme and plugins add…")?;
         self.call("wp_core_map", json!({"root": root, "output": output}))?;
         self.step(ws, Step::Study, Status::Inspecting, "Finding every page, and the example posts…")?;
-        let listed = self.call("wp_routes_list", json!({"url": url, "output": output, "example_posts": wp.examples}))?;
+        // The discovery tool defaults to 500. Grow that bound rather than approving a silent
+        // first slice of a larger site; an oversized site stops explicitly, never builds a slice.
+        let routes_path = app.join(".build-wp/routes.json");
+        let mut max_pages = 500usize;
+        let listed = loop {
+            let listed = self.call("wp_routes_list", json!({"url": url, "output": output, "example_posts": wp.examples, "max_pages":max_pages}))?;
+            let discovered = read_required_json(&routes_path)?;
+            if discovered.get("limited").and_then(Value::as_bool) != Some(true) {
+                break listed;
+            }
+            if max_pages >= 32_000 {
+                write_json(&app.join(".build-wp").join(build_wp_engine::workspace::DISCOVERED_ROUTES_FILE), &discovered)?;
+                return Err(ToolError::new(
+                    ErrorCode::OverLimit,
+                    "WordPress page discovery is incomplete at 32,000 pages. No pages were approved or scaffolded.",
+                ));
+            }
+            max_pages = max_pages.saturating_mul(2);
+            self.step(ws, Step::Study, Status::Inspecting, "The site has more pages; continuing discovery before page approval…")?;
+        };
         for w in listed.to_json().pointer("/result/warnings").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
             self.step(ws, Step::Study, Status::Inspecting, w)?;
         }
+        // Discovery may fetch HTML, but no page components, screenshots or AI work may precede
+        // this gate. Preserve the full discovery separately; scaffold consumes only the filter.
+        let discovered = read_required_json(&routes_path)?;
+        if kinds::wordpress::page_urls(&discovered).is_empty() {
+            let failed = discovered.get("failed").and_then(Value::as_array).map_or(0, Vec::len);
+            return Err(ToolError::new(ErrorCode::NotFound, format!("No pages were found at {url}, so there's nothing to choose from yet.")).with_remediation(
+                if failed > 0 {
+                    format!("{failed} page address(es) couldn't be read. Make sure the site is running in Local and {url} opens in a browser, then carry on the build.")
+                } else {
+                    format!("Make sure the site is running in Local, {url} opens in a browser and its pages are published (not drafts), then carry on the build.")
+                },
+            ));
+        }
+        let discovered_path = app.join(".build-wp").join(build_wp_engine::workspace::DISCOVERED_ROUTES_FILE);
+        let previous = kinds::website::read_json(&discovered_path);
+        write_json(&discovered_path, &discovered)?;
+        let paths = self.approve_wordpress_pages(ws, url, &discovered, previous.as_ref())?;
+        let routes = kinds::wordpress::filter_routes(url, &discovered, &paths)?;
+        write_json(&routes_path, &routes)?;
+
+        // Replace any earlier capture, including an unselected homepage from a legacy run.
+        let capture = ws.capture_dir();
+        if capture.exists() {
+            std::fs::remove_dir_all(&capture).map_err(|e| ToolError::io(capture.display(), e))?;
+        }
+        std::fs::create_dir_all(&capture).map_err(|e| ToolError::io(capture.display(), e))?;
+        build_wp_engine::project::write_atomic(&capture.join("README.md"),
+            b"# Approved WordPress pages\n\nOnly the approved pages in app/.build-wp/page-selection.json are in scope. Each page, including / only when selected, has its own capture/routes/<slug>/ folder. There is no implicit start-page capture at capture/. Example posts under capture/examples/ are reusable template inputs, not extra selected pages.\n")?;
         self.step(ws, Step::Study, Status::Inspecting, "Copying the example posts, menus and settings…")?;
         if let Err(e) = self.call("wp_content_export", json!({"url": url, "output": output, "root": root})) {
             if e.code == ErrorCode::Cancelled {
@@ -297,9 +366,21 @@ impl Worker {
             }
             self.step(ws, Step::Study, Status::Inspecting, &format!("Couldn't copy the content: {}", e.message))?;
         } else if let Err(e) = self.call("wp_schema_build", json!({"output": output, "root": root})) {
+            if e.code == ErrorCode::Cancelled {
+                return Err(e);
+            }
             self.step(ws, Step::Study, Status::Inspecting, &format!("Couldn't describe the content for the admin portal: {}", e.message))?;
         }
+        // An explicit plugin export is authoritative over the example-only REST snapshot.
+        if app.join(".build-wp/import.json").is_file() {
+            self.step(ws, Step::Study, Status::Inspecting, "Restoring the imported WordPress content and ACF fields…")?;
+            self.call("wp_import_reapply", json!({"output": output, "root": root}))?;
+        }
         self.step(ws, Step::Study, Status::Inspecting, "Writing the React, Node and MongoDB skeleton…")?;
+        // Revalidate the durable choice immediately before writing page components, not just
+        // before potentially slow export/schema calls.
+        kinds::wordpress::approved_paths(ws, &discovered)?;
+        write_json(&routes_path, &routes)?;
         self.call("wp_scaffold_write", json!({"output": output}))?;
         // The site's own title names the project, unless the person renamed it.
         let title = kinds::website::read_json(&app.join("content").join("site.json"))
@@ -311,33 +392,88 @@ impl Worker {
         {
             log::warn!("couldn't name the project {title:?}: {}", e.message);
         }
+        kinds::wordpress::approved_paths(ws, &discovered)?;
+        // Scaffold tools must not expand the approved route input. Keep the builder's on-disk
+        // scope explicit even if another tool rewrites route metadata while scaffolding.
+        write_json(&routes_path, &routes)?;
 
         // The pages (compared with the build) and the example posts (models for their templates).
-        let routes = kinds::website::read_json(&app.join(".build-wp").join("routes.json")).unwrap_or(Value::Null);
         let slug = |path: &str| -> String {
             let s: String = path.trim_matches('/').chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
-            s.split('-').filter(|p| !p.is_empty()).collect::<Vec<_>>().join("-")
+            let s = s.split('-').filter(|p| !p.is_empty()).collect::<Vec<_>>().join("-");
+            if s.is_empty() { "front-page".into() } else { s }
         };
         let mut pages = Vec::new();
         let mut listings = Vec::new();
         let mut examples = Vec::new();
+        let mut slugs = HashSet::new();
         for r in routes.get("routes").and_then(Value::as_array).into_iter().flatten() {
             let s = |k: &str| r.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
             let (path, page_url) = (s("path"), s("url"));
-            if path.trim_matches('/').is_empty() || page_url.is_empty() {
-                // The front page is the start page, captured already.
+            if page_url.is_empty() {
                 continue;
             }
             let template = s("template");
-            if kinds::wordpress::is_listing(&template) {
-                listings.push(kinds::website::Route { slug: slug(&path), path: path.clone(), url: page_url.clone() });
+            let base_slug = slug(&path);
+            let mut route_slug = base_slug.clone();
+            let mut suffix = 2usize;
+            while !slugs.insert(route_slug.clone()) {
+                route_slug = format!("{base_slug}-{suffix}");
+                suffix = suffix.saturating_add(1);
             }
-            let route = kinds::website::Route { slug: slug(&path), path, url: page_url };
+            if kinds::wordpress::is_listing(&template) {
+                listings.push(kinds::website::Route { slug: route_slug.clone(), path: path.clone(), url: page_url.clone() });
+            }
+            let route = kinds::website::Route { slug: route_slug, path, url: page_url };
             if s("role") == "example" { examples.push((route, template)) } else { pages.push(route) }
         }
         // A page that lists posts is photographed too, but not compared: its posts come from the
         // database, which the static preview doesn't have.
-        let kept: Vec<_> = self.capture_pages(ws, &pages, widths)?.into_iter().filter(|r| !listings.contains(r)).collect();
+        let (captured, failed) = self.capture_pages(ws, &pages, widths)?;
+        // A page that can't be photographed doesn't stop the study: it's recorded with the
+        // reason, left out of this build, and can be fixed and retried later.
+        let skipped_path = capture.join(SKIPPED_PAGES_FILE);
+        if failed.is_empty() {
+            let _ = std::fs::remove_file(&skipped_path);
+        } else {
+            write_json(&skipped_path, &json!({
+                "note": "These approved pages couldn't be photographed, so this build leaves them out. Fix the cause (see each reason), then run the study again (Retry / continue the project) to add them.",
+                "pages": failed.iter().map(|f| json!({"path": f.route.path, "url": f.route.url, "reason": f.reason, "what_to_do": f.hint})).collect::<Vec<_>>(),
+            }))?;
+            let list = failed.iter().take(10).map(|f| format!("{} ({})", f.route.path, f.reason)).collect::<Vec<_>>().join("; ");
+            let more = if failed.len() > 10 { format!(" and {} more", failed.len() - 10) } else { String::new() };
+            self.step(
+                ws,
+                Step::Study,
+                Status::Inspecting,
+                &format!(
+                    "{} of {} approved pages couldn't be photographed and were set aside to solve later: {list}{more}. The build goes on with the other {}. The list, with what to do for each, is in capture/{SKIPPED_PAGES_FILE}; run the study again once they're fixed.",
+                    failed.len(),
+                    pages.len(),
+                    captured.len(),
+                ),
+            )?;
+            let readme = capture.join("README.md");
+            let mut text = std::fs::read_to_string(&readme).unwrap_or_default();
+            text.push_str(&format!(
+                "\n## Pages set aside\n\n{} approved page(s) couldn't be photographed and are listed in {SKIPPED_PAGES_FILE}. Don't build or guess them; the person will fix them and retry the study.\n",
+                failed.len()
+            ));
+            build_wp_engine::project::write_atomic(&readme, text.as_bytes())?;
+        }
+        if captured.is_empty() && !pages.is_empty() {
+            return Err(ToolError::new(
+                ErrorCode::ProgramFailed,
+                format!("None of the {} approved pages could be photographed, so there's nothing to build from yet.", pages.len()),
+            )
+            .with_remediation(format!(
+                "The first one failed because: {}. {} Then retry.",
+                failed.first().map(|f| f.reason.as_str()).unwrap_or("unknown"),
+                failed.first().map(|f| f.hint.as_str()).unwrap_or("")
+            )));
+        }
+        let kept: Vec<_> = captured.into_iter().filter(|r| !listings.contains(r)).collect();
+        write_json(&capture.join("listings.json"), &serde_json::to_value(&listings).map_err(|e| ToolError::internal(e.to_string()))?)?;
         let capture = ws.capture_dir();
         if !kept.is_empty() {
             let json = serde_json::to_vec_pretty(&kept).map_err(|e| ToolError::internal(e.to_string()))?;
@@ -364,10 +500,105 @@ impl Worker {
         Ok(())
     }
 
-    /// Capture each page into capture/routes/<slug>/; returns the ones that worked.
-    fn capture_pages(&mut self, ws: &mut Workspace, picked: &[kinds::website::Route], widths: &[u32]) -> Result<Vec<kinds::website::Route>, ToolError> {
+    fn approve_wordpress_pages(&mut self, ws: &mut Workspace, url: &str, discovered: &Value, previous: Option<&Value>) -> Result<Vec<String>, ToolError> {
+        use build_wp_engine::inbox::RequestKind;
+        use build_wp_engine::workspace::{PAGE_SELECTION_FILE, PageSelection, wordpress_selected_paths};
+        let source = ws.manifest.wordpress.as_ref().ok_or_else(|| ToolError::invalid("No WordPress source."))?;
+        // A separate receipt is written only after an affirmative inbox answer, never by the
+        // selection tool. A crash between saving choices and answering cannot bypass the gate.
+        let receipt_path = ws.app_dir().join(".build-wp/page-approval.json");
+        let same_discovery = previous.is_some_and(|old| {
+            kinds::wordpress::page_urls(old) == kinds::wordpress::page_urls(discovered)
+                && old.get("limited") == discovered.get("limited")
+                && old.get("failed") == discovered.get("failed")
+        });
+        if source.pages_approved && same_discovery && kinds::wordpress::approval_received(ws, discovered) {
+            // Even an approved-empty decision is explicit, never shorthand for all pages.
+            return kinds::wordpress::approved_paths(ws, discovered);
+        }
+        ws.set_person(|m| {
+            if let Some(source) = &mut m.wordpress {
+                source.pages_approved = false;
+            }
+        })?;
+        match std::fs::remove_file(&receipt_path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(ToolError::io(receipt_path.display(), e)),
+        }
+        self.step(ws, Step::Study, Status::NeedsYou, "Choose and approve the page URLs before building…")?;
+        let selection_file = ws.app_dir().join(".build-wp").join(PAGE_SELECTION_FILE);
+        // An ordinary Allow button must not accidentally approve a file from an older request.
+        match std::fs::remove_file(&selection_file) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(ToolError::io(selection_file.display(), e)),
+        }
+        let detail = serde_json::to_string(&json!({
+            "version": 1,
+            "action": "wp_pages_select",
+            "site": url,
+            "routes": kinds::wordpress::page_urls(discovered),
+            "paths": kinds::wordpress::page_urls(discovered).iter().filter_map(|r| r.get("path")).collect::<Vec<_>>(),
+            "urls": kinds::wordpress::page_urls(discovered).iter().filter_map(|r| r.get("url")).collect::<Vec<_>>(),
+            "selection_file": selection_file,
+            "discovered_routes_file": ws.app_dir().join(".build-wp").join(build_wp_engine::workspace::DISCOVERED_ROUTES_FILE),
+            "selected_paths": ws.manifest.wordpress.as_ref().map(|s| &s.selected_pages),
+            "limited": discovered.get("limited").and_then(Value::as_bool).unwrap_or(false),
+            "failed": discovered.get("failed"),
+            "warnings": discovered.get("warnings"),
+            "instructions": "Save {version:1,paths:[...]} with wp_pages_select before answering allow:true. Empty selection is saved but cannot build."
+        }))
+        .map_err(|e| ToolError::internal(e.to_string()))?;
+        let id = self.inbox.post(RequestKind::Approval, "Choose the WordPress pages to rebuild", &detail, Vec::new(), false, Some("wp_pages_select".into()))?;
+        self.relay_inbox();
+        let answer = self.inbox.wait(&id, Duration::from_secs(24 * 60 * 60), &|| self.stop.is_cancelled());
+        self.stop.check()?;
+        let answer = answer.ok_or_else(|| ToolError::new(ErrorCode::TimedOut, "Page approval expired. Resume to choose the pages again."))?;
+        if answer.allow != Some(true) {
+            ws.set_person(|m| {
+                if let Some(source) = &mut m.wordpress {
+                    source.pages_approved = false;
+                }
+            })?;
+            return Err(ToolError::new(ErrorCode::NoPermission, "The WordPress page selection wasn't approved. Nothing was scaffolded."));
+        }
+        // Read after wait: ws is deliberately stale while the selection tool writes the file.
+        let selection: PageSelection =
+            serde_json::from_value(read_required_json(&selection_file)?).map_err(|e| ToolError::invalid(format!("The page selection is unreadable: {e}")))?;
+        if selection.version != 1 {
+            return Err(ToolError::invalid("Unsupported page-selection version. Select the pages again."));
+        }
+        let paths = wordpress_selected_paths(url, discovered, &selection.paths)?;
+        write_json(&receipt_path, &kinds::wordpress::approval_receipt(discovered, &paths))?;
+        ws.set_person(|m| {
+            if let Some(source) = &mut m.wordpress {
+                source.selected_pages.clone_from(&paths);
+                source.pages_approved = true;
+            }
+            // A new decision may change scope. Do not resume a legacy only-check run without
+            // letting the builder see the new selection and scaffold index first.
+            m.awaiting_check = false;
+        })?;
+        if paths.is_empty() {
+            return Err(kinds::wordpress::empty_selection());
+        }
+        self.step(ws, Step::Study, Status::Inspecting, "The selected pages are approved. Continuing the study…")?;
+        Ok(paths)
+    }
+
+    /// Capture each page into capture/routes/<slug>/; returns the ones that worked and, for the
+    /// others, why not. A failed page is tried once more (a browser that dropped its connection
+    /// usually works on a fresh start) before it's set aside.
+    fn capture_pages(
+        &mut self,
+        ws: &mut Workspace,
+        picked: &[kinds::website::Route],
+        widths: &[u32],
+    ) -> Result<(Vec<kinds::website::Route>, Vec<CaptureFailure>), ToolError> {
         let capture = ws.capture_dir();
         let mut kept = Vec::new();
+        let mut failed = Vec::new();
         if !picked.is_empty() {
             // web_site_capture creates its own folder, inside one that exists.
             std::fs::create_dir_all(capture.join("routes")).map_err(|e| ToolError::io(capture.display(), e))?;
@@ -375,19 +606,35 @@ impl Worker {
         for (i, r) in picked.iter().enumerate() {
             self.step(ws, Step::Study, Status::Inspecting, &format!("Photographing more pages ({} of {}): {}…", i + 1, picked.len(), r.path))?;
             let dir = capture.join("routes").join(&r.slug);
-            let got = self.call("web_site_open", json!({"url": r.url})).and_then(|_| {
-                self.call(
-                    "web_site_capture",
-                    json!({"output_directory": dir.display().to_string(), "include_html": false, "widths": widths, "noise_pass": true}),
-                )
-            });
+            let attempt = |this: &mut Self| {
+                this.call("web_site_open", json!({"url": r.url})).and_then(|_| {
+                    this.call(
+                        "web_site_capture",
+                        json!({"output_directory": dir.display().to_string(), "include_html": false, "widths": widths, "noise_pass": true}),
+                    )
+                })
+            };
+            let mut got = attempt(self);
+            if let Err(e) = &got
+                && e.code != ErrorCode::Cancelled
+            {
+                self.step(ws, Step::Study, Status::Inspecting, &format!("Trying {} again ({})…", r.path, explain_capture_error(e).0))?;
+                let _ = std::fs::remove_dir_all(&dir);
+                got = attempt(self);
+            }
             match got {
                 Ok(_) => kept.push(r.clone()),
-                // Said in the feed, not hidden: the page is left out and the study goes on.
-                Err(e) => self.step(ws, Step::Study, Status::Inspecting, &format!("Couldn't photograph {}: {}", r.path, e.message))?,
+                Err(e) if e.code == ErrorCode::Cancelled => return Err(e),
+                // Said in the feed, not hidden: the page is set aside and the study goes on.
+                Err(e) => {
+                    let _ = std::fs::remove_dir_all(&dir);
+                    let (reason, hint) = explain_capture_error(&e);
+                    self.step(ws, Step::Study, Status::Inspecting, &format!("Set aside {}: {reason}. {hint}", r.path))?;
+                    failed.push(CaptureFailure { route: r.clone(), reason, hint });
+                }
             }
         }
-        Ok(kept)
+        Ok((kept, failed))
     }
 
     /// Deep mode with Ghidra installed: run Ghidra's one-time analysis of `program` on its own
@@ -433,6 +680,62 @@ impl Worker {
         Some(rx)
     }
 }
+
+fn read_required_json(path: &Path) -> Result<Value, ToolError> {
+    let bytes = std::fs::read(path).map_err(|e| ToolError::io(path.display(), e))?;
+    serde_json::from_slice(&bytes).map_err(|e| ToolError::invalid(format!("{} is unreadable: {e}", path.display())))
+}
+
+fn validate_wordpress_kind(ws: &Workspace, kind: &dyn TargetKind) -> Result<(), ToolError> {
+    if ws.manifest.wordpress.is_some() && (kind.id() != kinds::WordPressKind::ID || !matches!(ws.manifest.target, TargetRef::Website { .. })) {
+        return Err(ToolError::invalid(
+            "A WordPress source must use the WordPress stack and a website target so its page approval and scoped checks cannot be bypassed.",
+        ));
+    }
+    Ok(())
+}
+
+fn write_json(path: &Path, value: &Value) -> Result<(), ToolError> {
+    let bytes = serde_json::to_vec_pretty(value).map_err(|e| ToolError::internal(e.to_string()))?;
+    build_wp_engine::project::write_atomic(path, &bytes)
+}
+
+/// Approved pages that couldn't be photographed, in capture/, to solve later.
+pub(super) const SKIPPED_PAGES_FILE: &str = "skipped-pages.json";
+
+/// A page that couldn't be photographed: why, in plain words, and what to do about it.
+struct CaptureFailure {
+    route: kinds::website::Route,
+    reason: String,
+    hint: String,
+}
+
+/// Why a page couldn't be photographed, and what the person can do, in plain words.
+fn explain_capture_error(e: &ToolError) -> (String, String) {
+    let m = e.message.to_ascii_lowercase();
+    let (reason, hint) = if m.contains("websocket") || m.contains("closed the connection") || m.contains("browser closed") {
+        ("the browser stopped responding while photographing it", "This is usually a heavy page (big videos, many images or scripts). Open it in a browser to check it loads, then retry.")
+    } else if e.code == ErrorCode::TimedOut || m.contains("timed out") || m.contains("timeout") || m.contains("time limit") {
+        ("the page took too long to load", "Check the local site is running and the page loads quickly in a browser, then retry.")
+    } else if m.contains("404") || m.contains("not found") {
+        ("the page wasn't found (404)", "The page may have been deleted or its address changed in WordPress. Remove it from the approved pages or fix its address.")
+    } else if m.contains("500") || m.contains("502") || m.contains("503") || m.contains("server error") {
+        ("the WordPress site answered with a server error", "Open the page in a browser and check the PHP error log in Local (logs/php/error.log), fix the error, then retry.")
+    } else if m.contains("refused") || m.contains("resolve") || m.contains("dns") || m.contains("unreachable") || m.contains("connect") {
+        ("the site couldn't be reached", "Make sure the site is started in Local and its address opens in a browser, then retry.")
+    } else if m.contains("redirect") {
+        ("the page redirects somewhere else", "Check where the page sends visitors (a redirect plugin or a login page). Approve the final address instead.")
+    } else if e.code == ErrorCode::EngineMissing {
+        ("the browser used to photograph pages isn't available", "Check Settings to make sure a browser is set up, then retry.")
+    } else {
+        ("photographing it failed", "Open the page in a browser to check it loads, then retry.")
+    };
+    (format!("{reason} ({})", e.message.trim().trim_end_matches('.')), hint.to_string())
+}
+
+#[cfg(test)]
+#[path = "wordpress_selection_tests.rs"]
+mod wordpress_selection_tests;
 
 /// Deep mode's notes on how a website works, in capture/.
 pub(super) const HOW_IT_WORKS: &str = "how-it-works.md";

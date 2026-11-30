@@ -10,13 +10,13 @@ import { pickTemplate } from './templates/index.js';
 // database (posts and the like), which the server resolves to its template.
 export default function Resolver() {
   const location = useLocation();
-  const match = findPage(location.pathname);
+  const match = findPage(location.pathname, location.search);
 
   useEffect(() => {
     if (!location.hash) window.scrollTo(0, 0);
   }, [location.pathname, location.hash]);
 
-  return match ? <StaticPage key={match.entry.key} match={match} /> : <FromDatabase location={location} />;
+  return match ? <StaticPage key={match.entry.key} match={match} /> : <FromDatabase key={location.pathname + location.search} location={location} />;
 }
 
 // A page of the site: its WordPress body classes keep the original CSS matching.
@@ -69,7 +69,7 @@ function FromDatabase({ location }) {
     meta.content = state.description ?? '';
   }, [state, site]);
 
-  if (!state.template) return <Loading />;
+  if (state.loading || !state.template) return <Loading />;
   const Template = pickTemplate(state.fallbacks ?? [state.template]);
   return (
     <Suspense fallback={<Loading />}>

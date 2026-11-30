@@ -10,8 +10,13 @@ export default function Terms() {
   const [items, setItems] = useState([]);
   const [editing, setEditing] = useState(null);
   const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
 
-  const load = () => api(`/api/admin/terms?taxonomy=${encodeURIComponent(taxonomy)}`).then((r) => setItems(r.items)).catch((e) => setError(e.message));
+  const load = () => {
+    setLoading(true);
+    return api(`/api/admin/terms?taxonomy=${encodeURIComponent(taxonomy)}`).then((r) => setItems(r.items)).catch((e) => setError(e.message)).finally(() => setLoading(false));
+  };
   useEffect(() => {
     setEditing(null);
     load();
@@ -23,6 +28,7 @@ export default function Terms() {
     const f = new FormData(e.currentTarget);
     const body = { taxonomy, name: f.get('name'), slug: f.get('slug') || undefined, description: f.get('description') ?? '', parent: f.get('parent') || null };
     setError('');
+    setSaving(true);
     try {
       if (editing?._id) await api(`/api/admin/terms/${editing._id}`, { method: 'PUT', body });
       else await api('/api/admin/terms', { method: 'POST', body });
@@ -31,6 +37,8 @@ export default function Terms() {
       load();
     } catch (err) {
       setError(err.message);
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -70,10 +78,10 @@ export default function Terms() {
         <label>
           Description <textarea name="description" rows={3} defaultValue={editing?.description ?? ''} />
         </label>
-        {error && <p className="adm-error">{error}</p>}
+        {error && <p className="adm-error" role="alert">{error}</p>}
         <div className="adm-row">
-          <button className="adm-primary" type="submit">
-            {editing ? 'Save' : 'Add'}
+          <button className="adm-primary" type="submit" disabled={saving}>
+            {saving ? 'Saving…' : editing ? 'Save' : 'Add'}
           </button>
           {editing && (
             <button type="button" onClick={() => setEditing(null)}>
@@ -84,6 +92,8 @@ export default function Terms() {
       </form>
       <div>
         <h1>{info.label}</h1>
+        {loading && <p role="status">Loading terms…</p>}
+        <div className="adm-table-wrap">
         <table className="adm-table">
           <thead>
             <tr>
@@ -95,6 +105,7 @@ export default function Terms() {
             </tr>
           </thead>
           <tbody>
+            {!loading && items.length === 0 && <tr><td colSpan={info.hierarchical ? 5 : 4} className="adm-empty">No terms yet. Create one to organize your content.</td></tr>}
             {items.map((t) => (
               <tr key={t._id}>
                 <td>
@@ -118,6 +129,7 @@ export default function Terms() {
             ))}
           </tbody>
         </table>
+        </div>
       </div>
     </div>
   );

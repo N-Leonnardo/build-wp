@@ -250,6 +250,7 @@ fn workspace(slug: &str, name: &str, request: &str, target: TargetRef, status: S
                 root: format!("/demo/Sites/{slug}"),
                 examples: Vec::new(),
                 selected_pages: Vec::new(),
+                pages_approved: false,
             }),
         },
     }

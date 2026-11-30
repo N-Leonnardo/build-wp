@@ -3,11 +3,12 @@
 import bcrypt from 'bcryptjs';
 import { Router } from 'express';
 import { z } from 'zod';
-import { requireCsrf, requireRole, startSession } from '../../middleware/auth.js';
+import { atLeast, requireCsrf, requireRole, startSession } from '../../middleware/auth.js';
 import { HttpError } from '../../middleware/errors.js';
 import { Comment, Content, Form, Media, Setting, Submission, User } from '../../models/index.js';
 import { schema, settings } from '../../lib/schema.js';
 import contentRouter from './content.js';
+import importRouter from './import.js';
 import inboxRouter from './inbox.js';
 import mediaRouter from './media.js';
 import termsRouter from './terms.js';
@@ -48,19 +49,20 @@ router.get('/schema', async (_req, res) => {
   res.json({ ...schema(), settings: await settings() });
 });
 
-router.get('/stats', async (_req, res) => {
-  const byType = await Content.aggregate([{ $group: { _id: { type: '$type', status: '$status' }, n: { $sum: 1 } } }]);
+router.get('/stats', async (req, res) => {
+  const editor = atLeast(req.user, 'editor');
+  const byType = await Content.aggregate([...(editor ? [] : [{ $match: { author: req.user._id, type: { $ne: 'page' } } }]), { $group: { _id: { type: '$type', status: '$status' }, n: { $sum: 1 } } }]);
   const counts = {};
   for (const { _id, n } of byType) {
     counts[_id.type] ??= {};
     counts[_id.type][_id.status] = n;
   }
   const [pendingComments, unreadSubmissions, users, media, forms] = await Promise.all([
-    Comment.countDocuments({ status: 'pending' }),
-    Submission.countDocuments({ read: false }),
-    User.countDocuments(),
+    editor ? Comment.countDocuments({ status: 'pending' }) : 0,
+    editor ? Submission.countDocuments({ read: false }) : 0,
+    atLeast(req.user, 'admin') ? User.countDocuments() : 0,
     Media.countDocuments(),
-    Form.countDocuments(),
+    editor ? Form.countDocuments() : 0,
   ]);
   res.json({ content: counts, pendingComments, unreadSubmissions, users, media, forms });
 });
@@ -70,6 +72,7 @@ router.use('/terms', termsRouter);
 router.use('/media', mediaRouter);
 router.use('/', inboxRouter);
 router.use('/users', requireRole('admin'), usersRouter);
+router.use('/import', requireRole('admin'), importRouter);
 
 const settingsBody = z
   .object({

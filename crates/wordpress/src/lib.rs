@@ -26,11 +26,13 @@ macro_rules! pattern {
     }};
 }
 
+pub mod admin_client;
 pub mod config;
 pub mod content;
 pub mod coremap;
 pub mod credentials;
 pub mod db;
+pub mod import;
 pub mod inventory;
 pub mod output;
 pub mod root;

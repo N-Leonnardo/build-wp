@@ -2,6 +2,7 @@
 // out. The client lazily loads the template's code by name, falling back through the same
 // hierarchy WordPress uses (single-product → single → singular → index).
 import { Comment, Content, Media, Term } from '../models/index.js';
+import { allowsPage, readPageScope } from './pageScope.js';
 import { normalisePath, pathVariants, splitPage } from './permalinks.js';
 import { schema, settings, taxonomyOf } from './schema.js';
 
@@ -78,8 +79,17 @@ function bodyClass(parts, user) {
   return [...parts, user ? 'logged-in' : ''].filter(Boolean).join(' ');
 }
 
+function pageNotFound(rawPath, user) {
+  return { status: 404, template: '404', fallbacks: fallbacks('404'), title: 'Page not found', bodyClass: bodyClass(['error404'], user), data: { path: normalisePath(rawPath) } };
+}
+
 /// Resolve an address. `query` is the rest of the query string (s, p, page_id, preview).
 export async function resolve(rawPath, query = {}, user = null) {
+  // The client sends pathname and query separately; direct callers may supply a full address.
+  const [pathname, ...searchParts] = String(rawPath).split('?');
+  rawPath = pathname;
+  query = { ...Object.fromEntries(new URLSearchParams(searchParts.join('?'))), ...query };
+  const scope = readPageScope();
   const site = await settings();
   const perPage = site.postsPerPage;
   const { path, page: pageFromPath } = splitPage(rawPath);
@@ -107,6 +117,7 @@ export async function resolve(rawPath, query = {}, user = null) {
       doc ??= await Content.findOne({ type: 'page', _id: String(site.pageOnFront).match(/^[a-f0-9]{24}$/) ? site.pageOnFront : null, status }).lean();
     }
     if (!doc) {
+      if (!allowsPage(scope, rawPath, query)) return pageNotFound(rawPath, user);
       const result = await list({ type: 'post' }, { page, perPage });
       return { status: 200, template: 'home', fallbacks: fallbacks('home'), title: site.title, bodyClass: bodyClass(['home', 'blog'], user), data: result };
     }
@@ -114,6 +125,7 @@ export async function resolve(rawPath, query = {}, user = null) {
 
   doc ??= await Content.findOne({ path: { $in: pathVariants(path) }, status }).lean();
   if (doc) {
+    if (doc.type === 'page' && !allowsPage(scope, rawPath, query)) return pageNotFound(rawPath, user);
     if (doc.visibility === 'members' && !user) {
       return { status: 403, template: 'login-required', fallbacks: fallbacks('login-required'), title: doc.title, bodyClass: bodyClass(['login-required'], user), data: { title: doc.title } };
     }
@@ -179,5 +191,5 @@ export async function resolve(rawPath, query = {}, user = null) {
     }
   }
 
-  return { status: 404, template: '404', fallbacks: fallbacks('404'), title: 'Page not found', bodyClass: bodyClass(['error404'], user), data: { path: normalisePath(rawPath) } };
+  return pageNotFound(rawPath, user);
 }

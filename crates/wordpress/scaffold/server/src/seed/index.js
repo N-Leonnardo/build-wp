@@ -126,7 +126,7 @@ export async function seed({ onlyIfEmpty = false, update = false, dir = config.c
     for (const item of items) {
       const meta = postmeta[String(item.id)] ?? {};
       const fields = {};
-      for (const source of [item.meta, meta, item.acf]) {
+      for (const source of [item.meta, meta, item.acf, item.fields]) {
         if (!source || typeof source !== 'object' || Array.isArray(source)) continue;
         for (const [k, v] of Object.entries(source)) if (!k.startsWith('_') && v !== null && v !== '') fields[k] = metaValue(v);
       }
@@ -157,11 +157,19 @@ export async function seed({ onlyIfEmpty = false, update = false, dir = config.c
       }
       const author = authors.get(item.author);
       const isFront = type.slug === 'page' && frontId && item.id === frontId;
+      const imported = meta.build_wp_import ?? item.meta?.build_wp_import ?? {};
+      const canonicalTitle = text(item.post_title ?? item.postTitle ?? imported.post_title ?? item.title);
+      const titleMap = item.titleMap ?? item.title_map ?? imported.title_map ?? {};
+      // Reserved metadata is not an editable ACF field. Retain the namespace too for older
+      // normalized exports, but keep a separate provenance record safe from editor round-trips.
       const doc = {
         wpId: item.id,
         type: type.slug,
-        title: text(item.title),
-        slug: item.slug || slugify(text(item.title)),
+        title: canonicalTitle,
+        postTitle: canonicalTitle,
+        titleMap,
+        importMeta: { ...imported, post_title: canonicalTitle, title_map: titleMap, acf_raw: item.acf_raw ?? imported.acf_raw ?? null, terms: item.terms ?? imported.terms ?? null },
+        slug: item.slug || slugify(canonicalTitle),
         status: status(item.status),
         content: cleanHtml(html(item.content)),
         excerpt: cleanHtml(html(item.excerpt)),

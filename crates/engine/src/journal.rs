@@ -174,6 +174,10 @@ pub fn append(project_root: &Path, kind: &str, entry: Value) {
     map.insert("time".into(), json!(format!("{date}T{time}Z")));
     map.insert("kind".into(), json!(kind));
     let dir = journal_dir(project_root);
+    // A project that was deleted (its folder is gone) isn't brought back by its journal.
+    if !project_root.is_dir() {
+        return;
+    }
     let line = match serde_json::to_string(&Value::Object(map)) {
         Ok(l) => l,
         Err(_) => return,

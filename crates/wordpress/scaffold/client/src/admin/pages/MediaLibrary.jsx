@@ -9,6 +9,7 @@ export default function MediaLibrary() {
   const [result, setResult] = useState(null);
   const [selected, setSelected] = useState(null);
   const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
 
   const load = () => api(`/api/admin/media?page=${page}`).then(setResult).catch((e) => setMessage(e.message));
   useEffect(() => {
@@ -17,6 +18,7 @@ export default function MediaLibrary() {
   }, [page]);
 
   const upload = async (files) => {
+    setBusy(true);
     setMessage('');
     for (const file of files) {
       const form = new FormData();
@@ -24,6 +26,7 @@ export default function MediaLibrary() {
       await api('/api/admin/media', { method: 'POST', form }).catch((e) => setMessage(`${file.name}: ${e.message}`));
     }
     load();
+    setBusy(false);
   };
 
   const save = async (e) => {
@@ -39,24 +42,28 @@ export default function MediaLibrary() {
 
   const remove = async () => {
     if (!window.confirm('Delete this file for good? Pages using it will show nothing in its place.')) return;
-    await api(`/api/admin/media/${selected._id}`, { method: 'DELETE' }).catch((e) => setMessage(e.message));
-    setSelected(null);
-    load();
+    try {
+      await api(`/api/admin/media/${selected._id}`, { method: 'DELETE' });
+      setSelected(null);
+      load();
+    } catch (e) { setMessage(e.message); }
   };
 
   return (
     <>
       <div className="adm-head">
         <h1>Media</h1>
-        <label className="adm-primary adm-upload">
-          Upload files <input type="file" multiple accept="image/*,application/pdf,video/mp4,video/webm,audio/*" onChange={(e) => upload([...(e.target.files ?? [])])} hidden />
+        <label className="adm-field">
+          {busy ? 'Uploading files…' : 'Upload files'} <input type="file" disabled={busy} multiple accept="image/*,application/pdf,video/mp4,video/webm,audio/*" onChange={(e) => upload([...(e.target.files ?? [])])} />
         </label>
       </div>
-      {message && <p className={message === 'Saved.' ? 'adm-ok' : 'adm-error'}>{message}</p>}
+      {message && <p role={message === 'Saved.' ? 'status' : 'alert'} className={message === 'Saved.' ? 'adm-ok' : 'adm-error'}>{message}</p>}
+      {!result && !message && <p role="status">Loading media library…</p>}
+      {result?.items.length === 0 && <div className="adm-card adm-empty"><h2>A home for your media</h2><p>No files yet. Upload images, documents, audio, or video to begin.</p></div>}
       <div className="adm-split adm-split-right">
         <div className="adm-media-grid">
           {result?.items.map((m) => (
-            <button type="button" key={m._id} className={`adm-media-item ${selected?._id === m._id ? 'is-active' : ''}`} onClick={() => (setSelected(m), setMessage(''))}>
+            <button type="button" key={m._id} aria-label={`Edit ${m.title || m.filename || 'media file'}`} aria-pressed={selected?._id === m._id} className={`adm-media-item ${selected?._id === m._id ? 'is-active' : ''}`} onClick={() => (setSelected(m), setMessage(''))}>
               {m.mimeType?.startsWith('image/') ? <img src={m.sizes?.thumbnail?.url ?? m.url} alt={m.alt ?? ''} loading="lazy" /> : <span>{m.filename}</span>}
             </button>
           ))}

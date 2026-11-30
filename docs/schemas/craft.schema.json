@@ -430,9 +430,22 @@
             "type": "string"
           }
         },
+        "pages_approved": {
+          "description": "An explicit human approval, distinct from an unreviewed selection or an approved empty\nselection (which is saved, but cannot start a build).",
+          "type": "boolean",
+          "default": false
+        },
         "root": {
           "description": "The WordPress folder (the one with wp-config.php and wp-content/).",
           "type": "string"
+        },
+        "selected_pages": {
+          "description": "The page paths or URLs the person chose to rebuild. Empty never means every page.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
         }
       },
       "required": [

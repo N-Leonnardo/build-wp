@@ -7,7 +7,11 @@ version up to the current one, then turn the document into Rust types. The step 
 
 | File | Owner | Current version | Older files | Newer files |
 |---|---|---|---|---|
-| `<project>/craft.json` | `engine::workspace` (`Manifest`) | `MANIFEST_VERSION` = 5 (`version`; missing = 0; 3 adds `approvals`, 4 adds the saved builder session's mode `agent_session_deep`, 5 adds the current capture's mode `capture_deep`; a version-3 session and a version-4 capture migrate as Deep) | brought forward, saved as current | opened read-only: saving is refused |
+| `<project>/craft.json` | `engine::workspace` (`Manifest`) | `MANIFEST_VERSION` = 6 (`version`; missing = 0; 3 adds `approvals`, 4 adds `agent_session_deep`, 5 adds `capture_deep`, 6 adds WordPress source details; missing `pages_approved` defaults false and requires review) | brought forward, saved as current | opened read-only: saving is refused |
+| `<project>/app/.build-wp/page-selection.json` | `engine::workspace::PageSelection`, saved by `wp_pages_select` | 1 (`{version, paths}`); paths are explicit discovered choices, never an implicit select-all | missing selection requires human review | unsupported versions refuse approval |
+| `<project>/app/.build-wp/page-approval.json` | `ai::rebuild` | 1; receipt binding human-approved paths to discovery, written only after affirmative inbox answer | missing/stale receipt requires human review | refused, never grants approval |
+| `<project>/app/content/page-scope.json` | `wordpress::scaffold`, generated server resolver | 1 (`{version, pages:[{path,paged}]}`); public Page/home routing allowlist, not an approval receipt or database filter | absent means legacy routing; empty denies all Page/home routes | invalid/unreadable/unsupported denies Page/home routes |
+| WordPress plugin export / `<project>/app/.build-wp/import.json` | standalone exporter / `wordpress::import` | 1 (`format: "build-wp"`); retained source is sanitised | legacy unversioned site/posts export is normalized | unsupported versions refused before writes |
 | `<project>/inbox/build-progress.json` | `engine::workspace::progress` (`BuildProgress`; written only by the rebuild run) | `BUILD_PROGRESS_VERSION` = 2 (`version`; missing = 0; 2 adds `checked`, the round kept while nothing it looked at changes) | brought forward; an absent file starts with no counted turns | the build stops and the record is left unchanged |
 | `config.toml` (`settings::config_dir()`) | `engine::settings` (`Settings`) | `SETTINGS_VERSION` = 2 (`version`; missing = 0; 2 moved `[engines.ghidra] enabled` to `deep_mode`) | brought forward | loaded, never saved over |
 | `<name>.cany/project.toml` | `engine::project` (`ProjectMeta`) | `FORMAT_VERSION` = 1 (`format_version`, required) | brought forward | refused, with "update Build WP" |
@@ -59,5 +63,5 @@ out of the project list.
    list and the constant disagree.
 3. Add a test that reads a literal sample of the old file (keep the existing samples; old files
    must keep loading forever).
-4. For `craft.json`, `inbox/build-progress.json`, `mechanics.json` and `self-test.json`, run `cargo xtask schemas` and commit `docs/schemas/`.
+4. For `craft.json`, `page-selection.json`, `inbox/build-progress.json`, `mechanics.json` and `self-test.json`, run `cargo xtask schemas` and commit `docs/schemas/`.
    `cargo xtask schemas --check` (and an engine test) fail when the published schema is stale.

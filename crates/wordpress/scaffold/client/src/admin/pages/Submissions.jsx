@@ -44,7 +44,7 @@ export default function Submissions() {
         )}
       </div>
       <div className="adm-toolbar">
-        <select value={form} onChange={(e) => (setForm(e.target.value), setPage(1))}>
+        <select aria-label="Filter submissions by form" value={form} onChange={(e) => (setForm(e.target.value), setPage(1))}>
           <option value="">All forms</option>
           {forms.map((f) => (
             <option key={f._id} value={f._id}>
@@ -53,9 +53,10 @@ export default function Submissions() {
           ))}
         </select>
       </div>
-      {error && <p className="adm-error">{error}</p>}
+      {error && <p className="adm-error" role="alert">{error}</p>}
+      {!result && !error && <p role="status">Loading form inbox…</p>}
       <div className="adm-split adm-split-right">
-        <table className="adm-table">
+        <div className="adm-table-wrap"><table className="adm-table">
           <tbody>
             {result?.items.map((s) => (
               <tr key={s._id} className={s.read ? '' : 'adm-unread'}>
@@ -74,7 +75,7 @@ export default function Submissions() {
               </tr>
             )}
           </tbody>
-        </table>
+        </table></div>
         {open && (
           <div className="adm-card">
             <h2>{open.form?.title}</h2>

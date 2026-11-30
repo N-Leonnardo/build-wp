@@ -1,3 +1,6 @@
+# Local scaffold verification dependencies and generated assets never ship in the template.
+**/node_modules/
+**/dist/
 *~
 screenshots/
 plan/

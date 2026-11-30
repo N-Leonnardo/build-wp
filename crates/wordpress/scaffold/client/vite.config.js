@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
 import { defineConfig } from 'vite';
 
 const api = process.env.API_URL ?? `http://127.0.0.1:${process.env.PORT ?? 4000}`;
@@ -32,7 +33,7 @@ function adminFallback() {
 }
 
 export default defineConfig({
-  plugins: [react(), adminFallback()],
+  plugins: [react(), tailwindcss(), adminFallback()],
   server: {
     port: Number(process.env.CLIENT_PORT ?? 5173),
     proxy: { '/api': api, '/wp-content/uploads': uploads('./public') },

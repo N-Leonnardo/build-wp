@@ -28,6 +28,9 @@ fn walk(root: &Path, dir: &Path, files: &mut Vec<(String, PathBuf)>) {
         let path = entry.path();
         let Ok(kind) = entry.file_type() else { continue };
         if kind.is_dir() {
+            if matches!(entry.file_name().to_str(), Some("node_modules" | "dist" | "target" | ".git")) {
+                continue;
+            }
             println!("cargo:rerun-if-changed={}", path.display());
             walk(root, &path, files);
         } else if kind.is_file() {

@@ -33,6 +33,51 @@ pub fn specs() -> Vec<ToolSpec> {
     let fetches = writes.union(Effects::ACCESSES_NETWORK);
     vec![
         spec(
+            "wp_import_preview",
+            "Validate a WordPress JSON export",
+            "Validate the bounded, versioned Build WP export offline; report content counts, ACF definitions and migration gaps without writing.",
+            "Checks the export before anything is imported.",
+            Effects::READ_ONLY,
+            schema_of::<ImportPreviewParams>,
+            import_preview,
+        ),
+        spec(
+            "wp_import_apply",
+            "Import WordPress content",
+            "Validate and stage WordPress JSON, preserve canonical post titles and nested ACF, retain a sanitized source, and write content and schema for the generated site's seed.",
+            "Imports the plugin export into this project.",
+            writes,
+            schema_of::<ImportParams>,
+            import_apply,
+        ),
+        spec(
+            "wp_import_reapply",
+            "Restore imported WordPress content",
+            "Reapply an explicitly imported source after REST study without exposing credentials or downloading media.",
+            "Keeps imported content after the study.",
+            writes,
+            schema_of::<SchemaParams>,
+            import_reapply,
+        ),
+        spec(
+            "wp_pages_select",
+            "Save the pages to rebuild",
+            "Validate explicit page choices against full discovery and save a versioned selection. Does not grant approval or interpret an empty list as all pages.",
+            "Saves the selected page URLs before approval.",
+            writes,
+            schema_of::<SelectionParams>,
+            pages_select,
+        ),
+        spec(
+            "wp_admin_manage",
+            "Manage local site accounts",
+            "Run a one-use trusted local account operation. Credentials and passwords are supplied only in ephemeral session extensions, never tool arguments, saved state or AI messages.",
+            "Manages real accounts on the running local site.",
+            Effects::ACCESSES_NETWORK.union(Effects::MUTATES_SESSION).union(Effects::MUTATES_DEVICE),
+            schema_of::<EmptyParams>,
+            crate::admin_client::run,
+        ),
+        spec(
             "wp_root_check",
             "Check a WordPress folder",
             "Check that a folder is a WordPress root (wp-config.php and wp-content/) and list its version, themes, plugins, must-use plugins and drop-ins, with wp-config's constants (secret values hidden).",
@@ -114,6 +159,32 @@ pub fn specs() -> Vec<ToolSpec> {
             secrets_check,
         ),
     ]
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EmptyParams {}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ImportPreviewParams {
+    pub path: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ImportParams {
+    pub path: String,
+    pub output: String,
+    #[serde(default)]
+    pub root: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SelectionParams {
+    pub project: String,
+    pub paths: Vec<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -207,6 +278,51 @@ pub struct ScaffoldParams {
     /// Replace files that are already there (default false: they're kept).
     #[serde(default)]
     pub force: bool,
+}
+
+fn import_preview(_ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput, ToolError> {
+    let p: ImportPreviewParams = parse_params(params)?;
+    Ok(ToolOutput::Value(serde_json::to_value(crate::import::preview(Path::new(&p.path))?).map_err(|e| ToolError::internal(e.to_string()))?))
+}
+
+fn import_apply(_ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput, ToolError> {
+    let p: ImportParams = parse_params(params)?;
+    let result = crate::import::apply(Path::new(&p.path), Path::new(&p.output), p.root.as_deref().map(Path::new))?;
+    Ok(ToolOutput::Value(serde_json::to_value(result).map_err(|e| ToolError::internal(e.to_string()))?))
+}
+
+fn import_reapply(_ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput, ToolError> {
+    let p: SchemaParams = parse_params(params)?;
+    let result = crate::import::reapply(Path::new(&p.output), p.root.as_deref().map(Path::new))?;
+    Ok(ToolOutput::Value(serde_json::to_value(result).map_err(|e| ToolError::internal(e.to_string()))?))
+}
+
+fn pages_select(_ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput, ToolError> {
+    use build_wp_engine::workspace::{DISCOVERED_ROUTES_FILE, PAGE_SELECTION_FILE, PageSelection, TargetRef, Workspace, wordpress_selected_paths};
+    let p: SelectionParams = parse_params(params)?;
+    if p.paths.len() > 32_000 || p.paths.iter().any(|s| s.len() > 8192) {
+        return Err(ToolError::invalid("The page selection exceeds the supported limit."));
+    }
+    let mut ws = Workspace::open(Path::new(&p.project))?;
+    let TargetRef::Website { url } = &ws.manifest.target else {
+        return Err(ToolError::invalid("Select a WordPress website project."));
+    };
+    if ws.manifest.wordpress.is_none() {
+        return Err(ToolError::invalid("This project has no WordPress source."));
+    }
+    let dir = ws.app_dir().join(".build-wp");
+    let bytes = build_wp_platform::fs::read_file_capped(&dir.join(DISCOVERED_ROUTES_FILE), 32 * 1024 * 1024)?;
+    let discovered: Value = serde_json::from_slice(&bytes).map_err(|_| ToolError::invalid("Page discovery is unreadable. Study the site again."))?;
+    let paths = wordpress_selected_paths(url, &discovered, &p.paths)?;
+    let data = serde_json::to_vec_pretty(&PageSelection { version: 1, paths: paths.clone() }).map_err(|e| ToolError::internal(e.to_string()))?;
+    build_wp_platform::fs::write_atomic(&dir.join(PAGE_SELECTION_FILE), &data)?;
+    ws.set_person(|m| {
+        if let Some(source) = &mut m.wordpress {
+            source.selected_pages.clone_from(&paths);
+            source.pages_approved = false;
+        }
+    })?;
+    Ok(ToolOutput::Value(json!({"paths": paths, "saved": true, "approved": false})))
 }
 
 fn root_path(s: &str) -> Result<PathBuf, ToolError> {
@@ -470,6 +586,40 @@ mod tests {
             assert!(s.id.starts_with("wp_"));
         }
         assert!(e.call("wp_root_check", json!({"nope": 1}), CallOptions::new(Caller::Mcp)).is_err(), "unknown fields refused");
+    }
+
+    #[test]
+    fn page_selection_tool_saves_valid_choices_but_never_grants_approval() {
+        use build_wp_engine::workspace::{TargetRef, WordPressSource, Workspace};
+        let tmp = tempfile::tempdir().unwrap();
+        let mut ws = Workspace::create(tmp.path(), "Selection", "Rebuild", TargetRef::Website { url: "https://example.test/blog/".into() }).unwrap();
+        ws.set_person(|m| m.wordpress = Some(WordPressSource { root: "/synthetic/site".into(), pages_approved: true, ..Default::default() })).unwrap();
+        let dir = ws.app_dir().join(".build-wp");
+        let discovered = json!({"site":"https://example.test/blog/", "routes":[
+            {"path":"/", "role":"page"}, {"path":"/about/", "role":"page"},
+            {"path":"/example-post/", "role":"example"}
+        ]});
+        build_wp_platform::fs::write_atomic(&dir.join("discovered-routes.json"), &serde_json::to_vec(&discovered).unwrap()).unwrap();
+        let e = Engine::shared(build_wp_engine::testing::session(), specs());
+        let select = |paths: Value| {
+            e.call("wp_pages_select", json!({"project":ws.root, "paths":paths}), CallOptions::new(Caller::Cli)).map(|output| output.to_json()["result"].clone())
+        };
+        let result = select(json!(["https://example.test/blog/about/#team", "/about/"])).unwrap();
+        assert_eq!(result["paths"], json!(["/about"]));
+        assert_eq!(result["approved"], false);
+        let source = Workspace::open(&ws.root).unwrap().manifest.wordpress.unwrap();
+        assert_eq!(source.selected_pages, ["/about"]);
+        assert!(!source.pages_approved);
+        let read = || -> Value { serde_json::from_slice(&std::fs::read(dir.join("page-selection.json")).unwrap()).unwrap() };
+        assert_eq!(read(), json!({"version":1,"paths":["/about"]}));
+        assert!(!dir.join("page-approval.json").exists(), "only the workflow can record a human approval");
+        for invalid in [json!(["https://foreign.test/about/"]), json!(["/example-post/"]), json!(["/missing/"])] {
+            assert!(select(invalid).is_err());
+            assert_eq!(read()["paths"], json!(["/about"]), "invalid choices never replace prior selection");
+        }
+        assert_eq!(select(json!([])).unwrap()["paths"], json!([]));
+        assert!(Workspace::open(&ws.root).unwrap().manifest.wordpress.unwrap().selected_pages.is_empty(), "empty does not mean all");
+        assert!(!dir.join("page-approval.json").exists());
     }
 
     #[test]

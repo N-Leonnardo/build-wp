@@ -27,6 +27,37 @@ npm run dev               # API on :4000, site on http://localhost:5173, admin o
 
 `npm run create-admin` makes an admin account from the terminal. `npm test` checks the API.
 
+## Admin workspace
+
+The reusable Build WP workspace includes a branded first-run setup and sign-in, live overview,
+schema-driven editors and taxonomies, media library/uploads, comment moderation, form inbox,
+site settings, and **real database-backed Users & access**. Administrators can add accounts,
+edit names/emails/roles/status, reset passwords and delete accounts with confirmation. Self-lockout
+and final-active-admin protections are enforced by the API, not only hidden in the interface.
+Password/email/role/status changes revoke existing sessions. Resetting your own password or
+changing your email requires signing in again; no password-reset/invitation email is sent.
+
+Tailwind CSS is installed through the Vite plugin (no CDN). The public site and admin are separate
+entries; the scoped admin design does not restyle the public website. Use Tailwind as the primary
+styling system when rebuilding the public appearance; do not rely on WordPress CSS/classes.
+
+WordPress export upload belongs to **Build WP desktop**, not this web portal. Desktop normalizes
+the export into the project's content folder. The seed then loads those files. Repeating the seed
+preserves local edits by default; pass `--update` deliberately to refresh imported records. Neither
+mode imports login accounts or wipes actual users. Export authors remain attribution, not logins.
+
+`content/page-scope.json` is the generated version-1 public Page/home allowlist. It prevents imported
+unselected Pages from appearing through database fallback, including plain permalink queries.
+It does not delete content or restrict admin editors, dynamic post templates, search or archives.
+Missing scope preserves legacy routing; invalid/unreadable/unsupported scope fails closed for Pages.
+When importing after deployment, seed deliberately and restart for cached schema; Docker images
+must be rebuilt/recreated to include the changed project content files.
+
+See [ADMIN_TEMPLATE.md](ADMIN_TEMPLATE.md) for the reusable design/API contract, canonical title
+and nested ACF/title-map mapping, deployment boundaries, and explicit AI acceptance checklist.
+The default deployment is one Node API process; before scaling API workers, replace the process-local
+user-mutation guard with a transactional shared database guard.
+
 ## What's where
 
 | Path | What it is |

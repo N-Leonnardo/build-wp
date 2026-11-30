@@ -29,6 +29,69 @@ impl CraftApp {
         self.act("project_delete", json!({"project": root, "confirm": true}), tr("Delete the project"));
     }
 
+    /// Every listed project that isn't building, to delete them all.
+    pub(crate) fn deletable_projects(&self) -> Vec<std::path::PathBuf> {
+        let mut roots: Vec<_> = self.workspace.iter().chain(&self.projects).map(|w| w.root.clone()).collect();
+        roots.sort();
+        roots.dedup();
+        roots.retain(|r| !self.runs.is_busy(r));
+        roots
+    }
+
+    /// Delete every project that isn't building (after the person confirmed), to start over.
+    pub fn delete_all_projects(&mut self) {
+        let roots = self.deletable_projects();
+        if roots.is_empty() {
+            return self.toast(tr("There are no projects to delete."), false);
+        }
+        let engine = self.engine.clone();
+        self.jobs.spawn(tr("Delete all projects"), false, move |j| {
+            let (mut deleted, mut failed) = (Vec::new(), Vec::new());
+            for root in roots {
+                if j.cancel.is_cancelled() {
+                    break;
+                }
+                let opts = build_wp_engine::CallOptions::new(build_wp_engine::Caller::Ui)
+                    .with_consent(build_wp_engine::Consent::Granted)
+                    .with_cancel(j.cancel.clone());
+                match engine.call("project_delete", json!({"project": root, "confirm": true}), opts) {
+                    Ok(_) => deleted.push(root.display().to_string()),
+                    Err(e) => failed.push(json!({"project": root.display().to_string(), "error": e.for_people()})),
+                }
+            }
+            Ok(crate::Done::Acted { tool: "projects_delete_all", result: Ok(json!({"deleted": deleted, "failed": failed})) })
+        });
+    }
+
+    /// Deleting every project finished.
+    pub(crate) fn deleted_all(&mut self, result: Result<Value, ToolError>) {
+        let v = match result {
+            Ok(v) => v,
+            Err(e) => return self.toast(e.for_people(), true),
+        };
+        let deleted: Vec<std::path::PathBuf> =
+            v["deleted"].as_array().into_iter().flatten().filter_map(Value::as_str).map(std::path::PathBuf::from).collect();
+        if self.workspace.as_ref().is_some_and(|w| deleted.contains(&w.root)) {
+            self.workspace = None;
+            self.state.feed.clear();
+            self.state.screen = Screen::Home;
+        }
+        for r in &deleted {
+            self.usage.remove(r);
+            self.state.unsent.remove(r);
+            self.state.sites.remove(r);
+        }
+        let failed = v["failed"].as_array().map_or(0, Vec::len);
+        let n = deleted.len().to_string();
+        if failed == 0 {
+            self.toast(trf("Deleted {n} projects.", &[("n", &n)]), false);
+        } else {
+            let f = failed.to_string();
+            self.toast(trf("Deleted {n} projects; {f} couldn't be deleted.", &[("n", &n), ("f", &f)]), true);
+        }
+        self.refresh_projects();
+    }
+
     /// A rename, duplicate or delete finished.
     pub(crate) fn managed(&mut self, tool: &str, result: Result<Value, ToolError>) {
         let v = match result {
@@ -55,6 +118,8 @@ impl CraftApp {
                 if let Some(r) = &root {
                     self.usage.remove(r);
                     self.state.unsent.remove(r);
+                    // A new project in the same folder starts with a fresh page list.
+                    self.state.sites.remove(r);
                 }
                 let kept = v.get("your_files_kept").and_then(Value::as_bool).unwrap_or(false);
                 self.toast(tr(if kept { "Deleted. Your own files are still in the folder." } else { "Deleted." }), false);
@@ -110,6 +175,45 @@ pub fn rename_modal(app: &mut CraftApp, ui: &mut Ui, root: &Path, close: &mut bo
             *close = true;
         }
         if widgets::secondary(ui, None, "Cancel").clicked() {
+            *close = true;
+        }
+    });
+}
+
+pub fn delete_all_modal(app: &mut CraftApp, ui: &mut Ui, close: &mut bool) {
+    let t = Tokens::get(ui.ctx());
+    let roots = app.deletable_projects();
+    let busy = app.workspace.iter().chain(&app.projects).filter(|w| app.runs.is_busy(&w.root)).count();
+    ui.horizontal(|ui| {
+        let (rect, _) = ui.allocate_exact_size(Vec2::splat(40.0), egui::Sense::hover());
+        ui.painter().rect_filled(rect, t.radius, t.raised);
+        icons::paint(ui, rect, "trash-2", 20.0, t.danger);
+        ui.label(theme::heading(tr("Delete all projects?"), theme::SECTION));
+    });
+    ui.add_space(8.0);
+    let n = roots.len().to_string();
+    ui.add(
+        egui::Label::new(
+            RichText::new(trf(
+                "All {n} projects are deleted: what was built, the checks and the conversations. In folders with your own files, those files stay.",
+                &[("n", &n)],
+            ))
+            .color(t.text_dim),
+        )
+        .wrap(),
+    );
+    if busy > 0 {
+        ui.add(egui::Label::new(RichText::new(tr("Projects that are building are skipped. Pause them first to delete them too.")).color(t.text_faint).size(theme::SMALL)).wrap());
+    }
+    ui.add_space(4.0);
+    ui.label(RichText::new(tr("This can't be undone.")).color(t.danger).size(theme::SMALL));
+    ui.add_space(12.0);
+    ui.horizontal(|ui| {
+        if ui.add_enabled_ui(!roots.is_empty(), |ui| widgets::secondary(ui, Some("trash-2"), "Delete them all")).inner.clicked() {
+            app.delete_all_projects();
+            *close = true;
+        }
+        if widgets::primary(ui, "Keep them").clicked() {
             *close = true;
         }
     });

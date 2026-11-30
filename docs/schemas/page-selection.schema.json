@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PageSelection",
+  "description": "Human page choices, relative to the WordPress install. Written atomically by the selection\ntool before answering the page-approval inbox request. Unknown versions fail closed.",
+  "type": "object",
+  "properties": {
+    "paths": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "version": {
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    }
+  },
+  "required": [
+    "version",
+    "paths"
+  ]
+}

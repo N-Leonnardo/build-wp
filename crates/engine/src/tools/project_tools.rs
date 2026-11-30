@@ -247,13 +247,18 @@ pub struct DeleteParams {
     pub confirm: bool,
 }
 
-fn project_delete(_ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput, ToolError> {
+fn project_delete(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput, ToolError> {
     let p: DeleteParams = parse_params(params)?;
     if !p.confirm {
         return Err(ToolError::invalid("Deleting a project can't be undone.").with_remediation("Pass confirm: true to delete it."));
     }
     let ws = open(&p.project)?;
     let kept = ws.manifest.app_in_root || !ws.manifest.start_files.is_empty();
+    // Close the investigation kept inside the project first, so nothing writes it back
+    // (its journal) and the folder can hold a new project later.
+    if ctx.session.project.as_ref().is_some_and(|open| crate::workspace::inside(&ws.root, &open.root)) {
+        ctx.session.project = None;
+    }
     ws.delete()?;
     Ok(ToolOutput::Value(json!({"deleted": p.project, "your_files_kept": kept})))
 }

@@ -10,6 +10,10 @@ const contentSchema = new Schema(
     wpId: { type: Number, index: true },
     type: { type: String, required: true, index: true },
     title: { type: String, default: '' },
+    // Canonical source title and lossless import provenance; never infer title from ACF headings.
+    postTitle: { type: String, default: '' },
+    titleMap: { type: Schema.Types.Mixed, default: {} },
+    importMeta: { type: Schema.Types.Mixed, default: {} },
     slug: { type: String, default: '', index: true },
     status: { type: String, enum: ['publish', 'draft', 'pending', 'private', 'future', 'trash'], default: 'draft', index: true },
     // Rendered HTML, sanitised on save.

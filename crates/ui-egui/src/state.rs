@@ -387,6 +387,8 @@ pub enum Modal {
     Rename(PathBuf),
     /// Delete the project in this folder? (Asked, since it can't be undone.)
     Delete(PathBuf),
+    /// Delete every project, to start over? (Asked, since it can't be undone.)
+    DeleteAll,
     /// Pin the open project's build: frozen or light (`UiState::pin_draft`).
     Pin,
     /// A new name for a pin (project folder, pin id).
@@ -475,18 +477,15 @@ pub struct UiState {
     /// Settings → Plugins: the plugin being added.
     #[serde(default)]
     pub plugin_form: PluginForm,
+    /// Project-scoped forms. Account logins and results are runtime-only, never preferences.
+    #[serde(default)]
+    pub sites: BTreeMap<PathBuf, crate::site_controls::SiteForm>,
     /// The Game files screen.
     #[serde(default)]
     pub game: GameFiles,
     /// The site screen's tab: what the builder is doing, the pages and how alike each is, or the plugin rebuilder flow.
     #[serde(default)]
     pub site_tab: SiteTab,
-    /// The set of WordPress page URLs the person decided to rebuild.
-    #[serde(default)]
-    pub page_selection: std::collections::BTreeSet<String>,
-    /// The plugin folder the person picked for the plugin rebuilder flow.
-    #[serde(default)]
-    pub plugin_folder: Option<PathBuf>,
 }
 
 /// The site screen's tabs.
@@ -495,6 +494,7 @@ pub enum SiteTab {
     #[default]
     Activity,
     Pages,
+    DataAdmins,
     PluginRebuilder,
 }
 
@@ -599,10 +599,9 @@ impl Default for UiState {
             pin_draft: Default::default(),
             answers: BTreeMap::new(),
             plugin_form: PluginForm::default(),
+            sites: BTreeMap::new(),
             game: GameFiles::default(),
             site_tab: SiteTab::default(),
-            page_selection: std::collections::BTreeSet::new(),
-            plugin_folder: None,
         }
     }
 }

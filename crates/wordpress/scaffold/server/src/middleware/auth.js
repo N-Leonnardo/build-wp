@@ -45,6 +45,7 @@ export async function loadUser(req, _res, next) {
     const user = await User.findById(claims.sub).lean();
     if (user && user.status === 'active' && (user.tokenVersion ?? 0) === claims.v) {
       req.user = { _id: user._id, id: String(user._id), name: user.name, email: user.email, role: user.role };
+      req.sessionVersion = claims.v;
     }
   } catch {
     // An expired or forged token is the same as none.

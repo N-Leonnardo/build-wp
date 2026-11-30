@@ -31,6 +31,8 @@ pub struct WpForm {
     pub password: String,
     /// Where the rebuild goes (`None`: build-wp/output/<site> beside the WordPress folder).
     pub output: Option<PathBuf>,
+    /// Optional JSON validated on a worker; applied in project creation before any build starts.
+    pub import: crate::site_controls::ImportDraft,
     /// The wizard's step (see [`STEPS`]).
     pub step: usize,
     /// Start was pressed: New rebuild begins a fresh wizard.
@@ -155,13 +157,22 @@ impl CraftApp {
             return;
         }
         let f = &self.wp;
+        if f.import.pending || (f.import.path.is_some() && (f.import.summary.is_none() || f.import.error.is_some())) {
+            return;
+        }
         let (Some(root), Some(site), Some(output)) = (f.root.clone(), site(&f.url), output_for(f)) else { return };
+        if self.runs.is_busy(&output) {
+            self.toast(tr("Pause this project's build before importing or restarting."), true);
+            return;
+        }
         let examples = f.examples.clone();
+        let import_path = f.import.path.clone();
         let login = WpCredentials::new(f.user.clone(), f.password.clone());
         let Some(backend) = self.builder_backend(self.state.make.ai.clone().as_deref()) else { return self.need_builder(true) };
         self.wp.password.clear();
         self.wp.started = true;
-        let selected_pages = self.state.page_selection.iter().cloned().collect::<Vec<_>>();
+        // Every new study asks the human to approve its freshly discovered pages.
+        let selected_pages = Vec::new();
         let (settings, hub, engine, ai) = (self.settings.clone(), self.hub.clone(), self.engine.clone(), self.state.make.ai.clone());
         self.creating = Some(self.jobs.spawn(tr("Create the project"), false, move |_| {
             let output = build_wp_wordpress::output::check(&output, Some(&root)).map_err(|e| e.for_people())?;
@@ -183,7 +194,19 @@ impl CraftApp {
                 rebuild::project::new_wordpress_project(&settings, &root, &site.home(), &examples, &selected_pages, &output, "", ai.as_deref())
                     .map_err(|e| e.for_people())?;
             let request = ws.manifest.request.clone();
-            Ok(Done::Created { ws: Box::new(ws), request, backend, pictures: None, attached })
+            let imported = import_path
+                .map(|path| {
+                    engine
+                        .call(
+                            "wp_import_apply",
+                            serde_json::json!({"path": path, "output": ws.app_dir(), "root": root}),
+                            build_wp_engine::CallOptions::new(build_wp_engine::Caller::Ui).with_consent(build_wp_engine::Consent::Granted),
+                        )
+                        .map(|out| out.to_json().get("result").cloned().unwrap_or(serde_json::Value::Null))
+                        .map_err(|e| e.for_people())
+                })
+                .transpose()?;
+            Ok(Done::WpCreated { ws: Box::new(ws), request, backend, attached, imported })
         }));
     }
 }
@@ -271,7 +294,9 @@ pub fn form(app: &mut CraftApp, ui: &mut Ui, w: f32) {
                 }
             } else {
                 let missing = site_missing(&app.wp);
-                let ok = missing.is_none() && app.creating.is_none();
+                let import_ready =
+                    !app.wp.import.pending && (app.wp.import.path.is_none() || (app.wp.import.summary.is_some() && app.wp.import.error.is_none()));
+                let ok = missing.is_none() && app.creating.is_none() && import_ready;
                 let start = widgets::primary_sized(ui, Some("sparkles"), "Start", ok, 44.0, 14.0);
                 let start = match missing {
                     Some(why) => start.on_disabled_hover_text(tr(why)),
@@ -382,6 +407,19 @@ fn review(app: &mut CraftApp, ui: &mut Ui) {
     ui.painter().hline(ui.max_rect().x_range(), ui.cursor().top(), egui::Stroke::new(1.0, t.separator));
     ui.add_space(16.0);
     login(app, ui);
+    ui.add_space(20.0);
+    section(ui, "Optional JSON export", "Upload and validate an export now. Start imports a sanitized copy into the new project before the study begins.");
+    ui.add_enabled_ui(!app.wp.import.pending && app.creating.is_none(), |ui| {
+        ui.horizontal(|ui| {
+            if widgets::secondary(ui, Some("upload"), "Upload JSON export").clicked() {
+                app.pick(Pick::WpImport);
+            }
+            if app.wp.import.path.is_some() && widgets::secondary(ui, None, "Remove optional export").clicked() {
+                app.wp.import = Default::default();
+            }
+        });
+    });
+    crate::site_controls::import_summary(ui, &app.wp.import);
 }
 
 /// One line of the review: an icon, what it is, its value, and a link to change it. True when the

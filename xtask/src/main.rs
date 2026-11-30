@@ -327,7 +327,13 @@ fn ui_has_no_side_effects(root: &Path) -> bool {
 
 fn tools(root: &Path, check: bool) -> bool {
     let registry = build_wp_engine::Registry::with_all_tools();
-    let report = build_wp_engine::tool_list::report(&registry);
+    let mut report = build_wp_engine::tool_list::report(&registry);
+    // WordPress lives above the engine and is registered by both apps, not engine::tools::all.
+    // Generate this section from the same specs rather than maintaining a second tool list.
+    report.push_str("## WordPress application tools (`wordpress`)\n\nRegistered by the desktop and CLI alongside engine tools. Account operations accept no credential-bearing JSON arguments; a trusted local caller supplies one-use ephemeral session extensions.\n\n");
+    for spec in build_wp_wordpress::tools() {
+        report.push_str(&format!("- `{}`: {} — {}\n", spec.id, spec.title, spec.summary));
+    }
     let n = registry.all().len();
     let path = root.join("docs").join("tools.md");
     if check {
@@ -358,6 +364,7 @@ fn schemas(root: &Path, check: bool) -> bool {
     let dir = root.join("docs").join("schemas");
     let files = [
         ("craft.schema.json", build_wp_engine::workspace::manifest_schema()),
+        ("page-selection.schema.json", build_wp_engine::workspace::page_selection_schema()),
         ("build-progress.schema.json", build_wp_engine::workspace::progress::build_progress_schema()),
         ("mechanics.schema.json", build_wp_engine::mechanics::mechanics_schema()),
         ("self-test.schema.json", build_wp_engine::self_test::self_test_schema()),

@@ -1,6 +1,10 @@
-/* The site's styles. Port the original's CSS here (or import its files from ./wordpress/): the
-   stylesheets the pages load are listed in .build-wp/capture, and the body classes and markup are
-   kept so its selectors still match. These defaults only make the skeleton readable. */
+/* Tailwind is the public site's primary styling system. Rebuild the captured appearance with
+  utilities and local components, not WordPress stylesheets or WordPress class dependencies.
+  No preflight: browser/default site styles are not silently reset. Admin styles are separate. */
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+@source "../**/*.{js,jsx}";
 
 .screen-reader-text {
   border: 0;

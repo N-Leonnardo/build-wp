@@ -80,10 +80,11 @@ fn copy_tree(from: &Path, to: &Path, skip: &dyn Fn(&Path) -> bool, depth: usize)
 }
 
 /// The current `craft.json` format version. Bumping it means appending a step to [`MANIFEST_STEPS`].
-pub const MANIFEST_VERSION: u32 = 5;
+pub const MANIFEST_VERSION: u32 = 6;
 
 /// The steps that bring an older `craft.json` forward; step `i` goes from version `i` to `i + 1`.
-const MANIFEST_STEPS: &[versioned::Step<Value>] = &[manifest_v0_to_v1, manifest_v1_to_v2, manifest_v2_to_v3, manifest_v3_to_v4, manifest_v4_to_v5];
+const MANIFEST_STEPS: &[versioned::Step<Value>] =
+    &[manifest_v0_to_v1, manifest_v1_to_v2, manifest_v2_to_v3, manifest_v3_to_v4, manifest_v4_to_v5, manifest_v5_to_v6];
 const _: () = assert!(MANIFEST_STEPS.len() == MANIFEST_VERSION as usize, "one step per craft.json version");
 
 /// Version 0 (no `version` field) has the same shape as version 1; only the number is new.
@@ -126,6 +127,12 @@ fn manifest_v4_to_v5(doc: &mut Value) -> Result<(), String> {
         obj.insert("capture_deep".into(), Value::Bool(true));
     }
     Ok(())
+}
+
+/// Version 6 requires explicit WordPress page approval. Older projects have no approval, even
+/// when they have a nonempty selection. Older applications must not save away this safety gate.
+fn manifest_v5_to_v6(doc: &mut Value) -> Result<(), String> {
+    if doc.is_object() { Ok(()) } else { Err("the manifest isn't a JSON object".into()) }
 }
 
 /// Read a `craft.json` document of any version this build understands. A newer manifest is read
@@ -489,9 +496,102 @@ pub struct WordPressSource {
     /// other post of its type is shown with; the pages are rebuilt one by one.
     #[serde(default)]
     pub examples: Vec<String>,
-    /// The page URLs the person chose to rebuild; when empty, Build WP rebuilds every page it finds.
+    /// The page paths or URLs the person chose to rebuild. Empty never means every page.
     #[serde(default)]
     pub selected_pages: Vec<String>,
+    /// An explicit human approval, distinct from an unreviewed selection or an approved empty
+    /// selection (which is saved, but cannot start a build).
+    #[serde(default)]
+    pub pages_approved: bool,
+}
+
+/// Human page choices, relative to the WordPress install. Written atomically by the selection
+/// tool before answering the page-approval inbox request. Unknown versions fail closed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PageSelection {
+    pub version: u32,
+    pub paths: Vec<String>,
+}
+
+/// Published schema for the explicit, versioned selection consumed by the approval workflow.
+pub fn page_selection_schema() -> String {
+    let schema = schemars::generate::SchemaSettings::draft2020_12().into_generator().into_root_schema_for::<PageSelection>();
+    serde_json::to_string_pretty(&schema).map(|s| s + "\n").unwrap_or_default()
+}
+
+pub const PAGE_SELECTION_FILE: &str = "page-selection.json";
+pub const DISCOVERED_ROUTES_FILE: &str = "discovered-routes.json";
+
+/// Normalize a discovered path or a same-origin URL relative to the WordPress install. Queries
+/// are significant (plain WordPress permalinks); fragments and trailing slashes are not.
+/// Foreign URLs, traversal and ambiguous protocol-relative paths are never selection keys.
+pub fn wordpress_page_path(site: &str, input: &str) -> Option<String> {
+    fn parts(url: &str) -> Option<(String, String, String)> {
+        let (scheme, rest) = url.split_once("://")?;
+        let scheme = scheme.to_ascii_lowercase();
+        if scheme != "http" && scheme != "https" {
+            return None;
+        }
+        let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        let host = rest.get(..end)?.to_ascii_lowercase();
+        if host.is_empty() || host.contains('@') || host.contains(char::is_whitespace) {
+            return None;
+        }
+        let suffix = rest.get(end..)?.split('#').next()?;
+        let (path, query) = suffix.split_once('?').unwrap_or((suffix, ""));
+        Some((format!("{scheme}://{host}"), path.to_string(), query.to_string()))
+    }
+    let input = input.trim();
+    if input.is_empty() || input.contains(['\\', '\r', '\n', '\0']) || input.starts_with("//") {
+        return None;
+    }
+    let (path, query) = if input.contains("://") {
+        let (origin, path, query) = parts(input)?;
+        let (base_origin, base, _) = parts(site)?;
+        let base = base.trim_end_matches('/');
+        if origin != base_origin {
+            return None;
+        }
+        let path = path.strip_prefix(base)?;
+        if !path.is_empty() && !path.starts_with('/') {
+            return None;
+        }
+        (path.to_string(), query)
+    } else {
+        if !input.starts_with('/') {
+            return None;
+        }
+        let input = input.split('#').next()?;
+        let (path, query) = input.split_once('?').unwrap_or((input, ""));
+        (path.to_string(), query.to_string())
+    };
+    if path.split('/').any(|p| p == "." || p == "..") {
+        return None;
+    }
+    let path = path.trim_end_matches('/');
+    let path = if path.is_empty() { "/" } else { path };
+    Some(if query.is_empty() { path.to_string() } else { format!("{path}?{query}") })
+}
+
+/// Validate explicit choices against discovered page routes, excluding template-only examples.
+/// Empty is a valid persisted decision, but workflow/build guards must refuse to execute it.
+pub fn wordpress_selected_paths(site: &str, routes: &Value, selected: &[String]) -> Result<Vec<String>, ToolError> {
+    let available: std::collections::BTreeSet<String> = routes
+        .get("routes")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|r| r.get("role").and_then(Value::as_str) != Some("example"))
+        .filter_map(|r| wordpress_page_path(site, r.get("path")?.as_str()?))
+        .collect();
+    let mut paths = std::collections::BTreeSet::new();
+    for value in selected {
+        let path = wordpress_page_path(site, value)
+            .filter(|p| available.contains(p))
+            .ok_or_else(|| ToolError::invalid(format!("{value:?} isn't a discovered WordPress page. Review the page selection again.")))?;
+        paths.insert(path);
+    }
+    Ok(paths.into_iter().collect())
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -559,6 +659,15 @@ impl Manifest {
         self.questions = other.questions;
         self.approvals.clone_from(&other.approvals);
         self.name.clone_from(&other.name);
+        // A workflow waiting at the inbox holds an older manifest. Its status/progress saves
+        // must not undo the selection written by wp_pages_select in another process.
+        if let (Some(ours), Some(theirs)) = (&mut self.wordpress, &other.wordpress)
+            && ours.root == theirs.root
+            && ours.examples == theirs.examples
+        {
+            ours.selected_pages.clone_from(&theirs.selected_pages);
+            ours.pages_approved = theirs.pages_approved;
+        }
     }
 }
 
@@ -1443,10 +1552,40 @@ mod tests {
             root: "/var/www/site".into(),
             examples: vec!["https://example.test/hello-world/".into()],
             selected_pages: vec!["/".into(), "/about/".into(), "/contact/".into()],
+            pages_approved: true,
         };
         let json = serde_json::to_string(&source).unwrap();
         let back: WordPressSource = serde_json::from_str(&json).unwrap();
         assert_eq!(back.selected_pages, source.selected_pages);
+        assert!(back.pages_approved);
+    }
+
+    #[test]
+    fn wordpress_legacy_selection_is_not_approval_and_empty_approval_is_explicit() {
+        let legacy: WordPressSource = serde_json::from_value(serde_json::json!({"root":"/site", "selected_pages":["/"]})).unwrap();
+        assert!(!legacy.pages_approved);
+        let empty = WordPressSource { pages_approved: true, ..Default::default() };
+        let back: WordPressSource = serde_json::from_slice(&serde_json::to_vec(&empty).unwrap()).unwrap();
+        assert!(back.pages_approved && back.selected_pages.is_empty());
+    }
+
+    #[test]
+    fn a_stale_workflow_save_keeps_the_persons_page_selection() {
+        let d = tempfile::tempdir().unwrap();
+        let mut ws = Workspace::create(d.path(), "Site", "Rebuild", TargetRef::None).unwrap();
+        ws.set_person(|m| m.wordpress = Some(WordPressSource { root: "/site".into(), ..Default::default() })).unwrap();
+        let mut person = Workspace::open(&ws.root).unwrap();
+        person
+            .set_person(|m| {
+                let source = m.wordpress.as_mut().unwrap();
+                source.selected_pages = vec!["/about".into()];
+                source.pages_approved = true;
+            })
+            .unwrap();
+        ws.set_status(Status::Inspecting, "Waiting").unwrap();
+        let source = Workspace::open(&ws.root).unwrap().manifest.wordpress.unwrap();
+        assert!(source.pages_approved);
+        assert_eq!(source.selected_pages, ["/about"]);
     }
 
     #[test]
@@ -1809,6 +1948,8 @@ mod tests {
         assert!(published == manifest_schema(), "docs/schemas/craft.schema.json is stale: run `cargo xtask schemas`");
         let schema: Value = serde_json::from_str(&published).unwrap();
         assert!(schema["properties"]["version"].is_object() && schema["properties"]["checks"].is_object());
+        let selection = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/schemas/page-selection.schema.json");
+        assert_eq!(std::fs::read_to_string(selection).unwrap().replace("\r\n", "\n"), page_selection_schema());
     }
 
     #[test]

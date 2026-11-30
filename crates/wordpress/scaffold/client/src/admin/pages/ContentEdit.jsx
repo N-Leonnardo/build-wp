@@ -43,7 +43,7 @@ export default function ContentEdit() {
   }, [info, type]);
 
   if (!info) return <p>Unknown content type.</p>;
-  if (!doc) return <p>{message || 'Loading…'}</p>;
+  if (!doc) return <p role={message ? 'alert' : 'status'} className={message ? 'adm-error' : ''}>{message || 'Loading content…'}</p>;
 
   const set = (patch) => setDoc((d) => ({ ...d, ...patch }));
   const setField = (name, value) => setDoc((d) => ({ ...d, fields: { ...d.fields, [name]: value } }));
@@ -75,7 +75,8 @@ export default function ContentEdit() {
     >
       <div className="adm-edit-main">
         <h1>{id ? `Edit ${info.singular}` : `New ${info.singular}`}</h1>
-        <input className="adm-title" placeholder="Title" value={doc.title} onChange={(e) => set({ title: e.target.value })} required />
+        <label>Canonical content title<input className="adm-title" placeholder="Title" value={doc.title} onChange={(e) => set({ title: e.target.value })} required /></label>
+        {doc.postTitle && <p className="adm-inline">Imported title: {doc.postTitle}. Custom-field headings below stay independent.</p>}
         <label className="adm-inline">
           Address slug <input value={doc.slug} onChange={(e) => set({ slug: e.target.value })} placeholder="from the title" />
           {doc.path && (
@@ -128,7 +129,7 @@ export default function ContentEdit() {
               <option value="members">Members only</option>
             </select>
           </label>
-          {message && <p className={message === 'Saved.' ? 'adm-ok' : 'adm-error'}>{message}</p>}
+          {message && <p role={message === 'Saved.' ? 'status' : 'alert'} className={message === 'Saved.' ? 'adm-ok' : 'adm-error'}>{message}</p>}
           <div className="adm-row">
             <button type="submit" disabled={saving}>
               Save

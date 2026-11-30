@@ -58,6 +58,24 @@ The project should be easy to fork and bend. New features land behind a seam, no
 
 ## Open work
 
+### BW1 · WordPress controls that execute real work
+
+**Owner:** maintainers · **Status:** in progress (implementation verified; live acceptance pending)
+
+- [x] Discover first; URL-only grid with Select all / Unselect all; persist explicit human approval;
+      restrict generated Page/home fallback, captures and build scope to chosen pages.
+- [x] Standalone exporter outside this repo; real validated desktop import, sanitized retained
+      source, canonical title/nested ACF provenance and post-study reapply.
+- [x] Compiled Tailwind, reusable branded admin implementation/contract and real account APIs;
+      desktop account list/create/delete, browser edits/roles/status/password reset.
+- [x] Plugin rebuilder folder/explanation, exact red guidance and actual analysis follow-up that
+      asks about missing plugin data. Document all runtime/import boundaries honestly.
+- [ ] Activate/export with the updated plugin on a representative live WordPress + ACF staging
+      copy; validate unsupported custom tables/options explicitly with the site's owner.
+- [ ] Native desktop walkthrough with configured coding agent through discovery, JSON import,
+      approval, build, running-site admin creation/deletion and final handoff.
+
+
 Every unticked `- [ ]` line in this file is open work, under the item it belongs to.
 `cargo xtask pending` lists them all, grouped by item (`--count` for the totals). When you find
 work that's missing, add it as a `- [ ]` line under the right item in the same PR, rather than

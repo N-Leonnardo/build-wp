@@ -20,6 +20,7 @@ export default function Comments() {
   }, [status, page]);
 
   const act = async (c, next) => {
+    if (next === 'delete' && !window.confirm('Permanently delete this comment? This cannot be undone.')) return;
     await (next === 'delete' ? api(`/api/admin/comments/${c._id}`, { method: 'DELETE' }) : api(`/api/admin/comments/${c._id}`, { method: 'PUT', body: { status: next } })).catch((e) => setError(e.message));
     load();
     refreshCounts?.();
@@ -30,13 +31,14 @@ export default function Comments() {
       <h1>Comments</h1>
       <div className="adm-tabs">
         {TABS.map((t) => (
-          <button key={t} type="button" className={t === status ? 'is-active' : ''} onClick={() => (setStatus(t), setPage(1))}>
+          <button key={t} type="button" aria-pressed={t === status} className={t === status ? 'is-active' : ''} onClick={() => (setStatus(t), setPage(1))}>
             {t}
           </button>
         ))}
       </div>
-      {error && <p className="adm-error">{error}</p>}
-      <table className="adm-table">
+      {error && <p className="adm-error" role="alert">{error}</p>}
+      {!result && !error && <p role="status">Loading comments…</p>}
+      <div className="adm-table-wrap"><table className="adm-table">
         <tbody>
           {result?.items.map((c) => (
             <tr key={c._id}>
@@ -89,7 +91,7 @@ export default function Comments() {
             </tr>
           )}
         </tbody>
-      </table>
+      </table></div>
       <Pager pagination={result?.pagination} onPage={setPage} />
     </>
   );

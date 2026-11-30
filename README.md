@@ -6,8 +6,8 @@
 
 <p align="center">
   <b>Rebuild a WordPress site as a React site with a Node API, MongoDB and an admin portal.</b><br>
-  Point it at your WordPress folder and the address the site runs at. A coding agent rebuilds every
-  page, checks each one against the original screenshot by screenshot, and keeps refining until they match.
+  Point it at your WordPress folder and the address the site runs at. Approve the pages to rebuild;
+  a coding agent recreates those pages and checks them against the original screenshots.
 </p>
 
 <p align="center">
@@ -28,7 +28,7 @@
 
 | Part | What it is |
 |---|---|
-| **The site** | React (Vite + React Router). Every WordPress page becomes its own React page, with the original's markup, classes, text and styles. |
+| **The site** | React (Vite + React Router + compiled Tailwind). Each approved WordPress page becomes its own React page, matching the rendered design without depending on theme CSS/classes. |
 | **Post templates** | You give one example post per post type (a blog post, an event…). Each becomes the template every post of that type uses; the posts themselves come from the database. |
 | **The API** | Node 22 + Express 5 + Mongoose. Pages, posts and custom post types, taxonomies, menus, media, comments, forms and members. |
 | **MongoDB** | The database, seeded with the example posts, menus, settings and comments the study exported. |
@@ -39,8 +39,9 @@ How it works, in four steps you can watch in the app:
 
 1. **Study:** checks the WordPress folder, lists every file, maps what the theme and plugins add
    (post types, taxonomies, menus, shortcodes, forms), finds every page (REST API or sitemaps),
-   saves each page's HTML, photographs every page at desktop, tablet and phone widths, exports the
-   example posts, and writes the project's skeleton.
+  saves HTML, then pauses for a URL-only selection grid with **Select all / Unselect all**. Only
+  approved pages are photographed at desktop, tablet and phone widths before export/scaffolding.
+  Optional plugin JSON supplies full content and ACF data independently of example-post export.
 2. **Build:** a coding agent rebuilds each page and post template in the skeleton.
 3. **Check:** each page of the build is compared with the original at the three widths.
 4. **Ready:** open the result, or ask for changes and it refines it.
@@ -86,12 +87,16 @@ The window has two parts:
 
 A site's screen shows its name, address and status, with **Open the website**, **Open folder**,
 **Pause** while it builds, and **More** (rename, duplicate, delete). Under them, the four steps
-(Study → Build → Check → Ready) with how alike the rebuild is, then two tabs:
+(Study → Build → Check → Ready) with how alike the rebuild is, then four tabs:
 
 - **Activity**: what the builder is doing, its questions and approvals, each check, and a box to
   ask for changes.
-- **Pages**: every page with the original's screenshot, what it is (page, page that lists posts,
-  post template) and how alike the rebuilt page is.
+- **Pages**: the URL-only approval grid before building, followed by selected-page comparisons.
+- **Data & admins**: validate/import the standalone export, review counts/warnings, and connect
+  to the running local generated site to list/create/delete real accounts. Full account editing
+  and role/status/password management are also available at the site's `/admin/users`.
+- **Plugin rebuilder**: choose a plugin folder, describe the problem and start an AI follow-up
+  that inspects functionality and asks about missing tables, options, ACF and external data.
 
 <p align="center">
   <img src="docs/images/site-pages.png" alt="A rebuilt site in Build WP: its header and steps, and the Pages tab with each page's screenshot" width="85%">
@@ -118,8 +123,14 @@ build-wp-cli doctor
       which AI builds it. If the site's content needs a login, open **Site login** and enter an
       Application Password (WordPress → Users → Profile → Application Passwords) with your user
       name. It's kept in the system keychain and only sent to this site; the AI never sees it.
-3. Press **Start**. The site's screen shows each step, what the agent is doing, and cards when it
-   needs you. It asks before running commands such as `npm install`.
+3. Optionally select the standalone plugin's JSON export on **Review**. Picking a file only
+  validates it; project creation applies valid JSON. Invalid exports block starting.
+4. Press **Start**. Discovery opens **Pages**: choose URLs, then **Approve selected pages & continue**.
+  No selection means no build; the homepage is not implicitly included. Changed discovery asks
+  again. The site's screen shows each step, questions and command approvals.
+
+See [WordPress workflow and boundaries](docs/wordpress.md) for export installation, imports,
+canonical titles/ACF mapping, account management and reuse of the branded admin template.
 
 Rebuilding reads your site's files, so Build WP always works in Deep mode.
 

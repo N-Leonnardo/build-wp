@@ -44,7 +44,7 @@ export default function ContentList() {
         </Link>
       </div>
       <div className="adm-toolbar">
-        <select value={status} onChange={(e) => (setStatus(e.target.value), setPage(1))}>
+        <select aria-label="Filter by content status" value={status} onChange={(e) => (setStatus(e.target.value), setPage(1))}>
           {STATUSES.map((s) => (
             <option key={s} value={s}>
               {s === 'any' ? 'All' : s}
@@ -58,14 +58,14 @@ export default function ContentList() {
             load();
           }}
         >
-          <input type="search" placeholder="Search titles" value={search} onChange={(e) => setSearch(e.target.value)} />
+          <input type="search" aria-label="Search content titles" placeholder="Search titles" value={search} onChange={(e) => setSearch(e.target.value)} />
         </form>
       </div>
-      {error && <p className="adm-error">{error}</p>}
+      {error && <p className="adm-error" role="alert">{error} <button type="button" onClick={() => { setError(''); load(); }}>Try again</button></p>}
       {!result ? (
-        <p>Loading…</p>
+        !error && <p role="status">Loading content…</p>
       ) : (
-        <table className="adm-table">
+        <div className="adm-table-wrap"><table className="adm-table">
           <thead>
             <tr>
               <th>Title</th>
@@ -107,7 +107,7 @@ export default function ContentList() {
               </tr>
             )}
           </tbody>
-        </table>
+        </table></div>
       )}
       <Pager pagination={result?.pagination} onPage={setPage} />
     </>

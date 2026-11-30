@@ -6,6 +6,34 @@ workspace clippy, layers, fmt and the secret scan of all history were clean. Chi
 
 ## What works, and how it was checked
 
+### Build WP: real WordPress project controls
+
+Page discovery now pauses for explicit URL-only selection before export/scaffold/capture/build.
+Selections, human approval receipts and generated public Page/home routing scope are separate;
+empty/stale choices cannot silently approve every page. Unselected imported Pages return 404 via
+the public resolver without deleting source data or blocking dynamic post templates/admin editing.
+
+Desktop JSON upload validates and imports normalized content/schema, keeps canonical post titles
+separate from nested ACF headings/raw references, retains a sanitized source and reapplies it after
+REST study. The standalone exporter and ZIP live outside this repository. The Data & admins tab
+uses the real loopback server API for list/create/delete; browser Users & access adds full account
+editing, roles/status/password resets, with CSRF/session/self/last-admin server guards. Passwords
+remain ephemeral and redacted. Plugin rebuilder dispatches real AI follow-up with folder/context
+and missing-data questions. New scaffolds include compiled Tailwind, the actual Build WP logo and
+the [reusable admin contract](../crates/wordpress/scaffold/ADMIN_TEMPLATE.md).
+
+Verified locally: desktop and CLI compile; WordPress 37 unit + 8 integration tests; GUI 112 unit,
+6 headless-parity and 76 smoke tests; engine 627 and AI 631 unit tests. Two known host-dependent
+baseline cases were separately observed failing then excluded: APFS non-UTF-8 Godot paths and
+discovery of the installed ChatGPT-bundled Codex. Existing ignored fixtures were not executed.
+Strict touched-crate/xtask clippy, formatting, layers, locks, secrets, generated schemas/tool docs
+and diff whitespace checks pass. Generated API 29 tests pass with disposable MongoDB, and both
+production Vite entries build. Browser setup/login/user CRUD/reset/roles/reload and desktop/mobile
+layouts passed; taxonomy table scroll stays local at 375px/390px. PHP 8.3 lint/offline normalization
+and installable ZIP integrity pass. No live WordPress activation/export or native-window walkthrough
+was performed in this redo. Desktop file import still requires deliberate seed/server restart
+(Docker rebuild/recreate) to update an already-running site. See [workflow boundaries](wordpress.md).
+
 ### Local Codex discovery and sign-in (R2.2)
 
 macOS Dock launches can find an executable Codex CLI bundled with ChatGPT.app or
